@@ -6,6 +6,9 @@ import {
   type CadDocument, type Feature, type Profile, type Point2
 } from "./model";
 import { isClosed, translate } from "./geometry";
+import {precisionCopies,plateRegion,checkReference,type Pattern} from "./precision";
+import {engineeringSpecimens} from "./specimens";
+import {sketchSVG,sketchDXF,dimensionSummary} from "./sketch-interchange";
 import { nextSelection, selectedProfiles, suggestGroupOperation, documentWithExtrusions, documentWithMovedProfiles } from "./selection";
 import { placeExtrudeMenu } from "./extrude-placement";
 import { depthToFace } from "./signed-extrusion";
@@ -660,6 +663,9 @@ function renderProperties():void{
   for(const [name,fn] of [
     ["Extrude / Cut",()=>openExtrude(p.id)],
     ["Duplicate",()=>duplicateSelected()],
+    ["Pattern…",()=>precisionPanel("grid")],
+    ["Mirror…",()=>precisionPanel("mirror")],
+    ["Offset…",()=>precisionPanel("offset")],
     ["Delete",()=>removeSelected()]
   ] as [string,()=>void][]){
     const b=document.createElement("button");b.className="button";b.textContent=name;b.onclick=fn;actions.append(b);
@@ -1210,15 +1216,94 @@ async function exportStep():Promise<void>{
     download(blob,filename()+".step");status("STEP exported · independent reader qualification remains required");
   }catch(error){status("STEP export failed: "+String(error),true);}
 }
+/** Optional precision dialog; preserves the accepted sketch and floating-view controls. */
+const precisionDialog=document.createElement("dialog");
+precisionDialog.id="precision-dialog";precisionDialog.className="settings-dialog";
+precisionDialog.setAttribute("aria-label","Precision fabrication");
+document.body.append(precisionDialog);
+function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specimen"):void{
+  closeExtrude();
+  const snapshot=doc,ids=[...selectedIds];
+  const title={grid:"Rectangular pattern",radial:"Circular placement pattern",mirror:"Mirror copy",offset:"Offset copy",region:"First plate with holes",specimen:"Engineering specimens"}[mode];
+  const explanation={grid:"Create independent copies; pitch is in XY millimetres.",radial:"Rotate centre positions around the datum; profile orientations stay unchanged.",mirror:"Reflect a copy across x = datum or y = datum.",offset:"Square-corner rectangle, circle or slot offset; original retained.",region:"Select an outer rectangle and separated internal circles/rectangles. New first solid only; kernel checked before commit.",specimen:"Load an editable example as one undoable change. Current project is replaced only after kernel reference checks."}[mode];
+  precisionDialog.replaceChildren();
+  const head=document.createElement("div");head.className="dialog-head";
+  const heading=document.createElement("strong");heading.textContent=title;head.append(heading);
+  const form=document.createElement("form");form.className="dialog-scroll";
+  const description=document.createElement("p");description.textContent=explanation;form.append(description);
+  const fields=new Map<string,HTMLInputElement>();
+  const field=(name:string,value:number,step="any")=>{
+    const label=document.createElement("label");label.className="field";label.textContent=name;
+    const el=document.createElement("input");el.type="number";el.required=true;el.step=step;el.value=String(value);el.setAttribute("aria-label",name);
+    fields.set(name,el);label.append(el);form.append(label);
+  };
+  const choices=document.createElement("select");choices.setAttribute("aria-label",mode==="specimen"?"Specimen":"Mirror axis");
+  const specimens=mode==="specimen"?engineeringSpecimens():[];
+  const info=document.createElement("p");info.className="navigation-hint";
+  if(mode==="grid"){field("Columns",3,"1");field("Rows",2,"1");field("X pitch (mm)",20);field("Y pitch (mm)",20);}
+  if(mode==="radial"){field("Positions",6,"1");field("Datum X (mm)",0);field("Datum Y (mm)",0);}
+  if(mode==="mirror"){
+    choices.add(new Option("x = datum (vertical axis)","x"));choices.add(new Option("y = datum (horizontal axis)","y"));form.append(choices);field("Datum (mm)",0);
+  }
+  if(mode==="offset")field("Signed offset (mm)",1);
+  if(mode==="region"){field("Start Z (mm)",0);field("Depth (mm)",5);}
+  if(mode==="specimen"){
+    for(const s of specimens)choices.add(new Option(s.name,s.id));
+    const describe=()=>{const s=specimens.find(v=>v.id===choices.value);info.textContent=s?s.description+" · reference volume "+s.volume.toFixed(3)+" mm³":"";};
+    choices.onchange=describe;form.append(choices,info);describe();
+  }
+  const error=document.createElement("div");error.className="validation-error";error.setAttribute("role","alert");form.append(error);
+  const footer=document.createElement("div");footer.className="form-actions";
+  const cancel=document.createElement("button");cancel.type="button";cancel.className="button";cancel.textContent="Cancel";
+  const apply=document.createElement("button");apply.type="submit";apply.className="button primary";apply.textContent="Apply";apply.id="precision-apply";
+  cancel.onclick=()=>precisionDialog.close();footer.append(cancel,apply);form.append(footer);
+  const number=(name:string)=>{const el=fields.get(name)!;if(!el.value.trim()||!Number.isFinite(el.valueAsNumber))throw new Error("Invalid "+name);return el.valueAsNumber;};
+  form.onsubmit=async event=>{
+    event.preventDefault();if(apply.disabled)return;error.textContent="";
+    try{
+      if(doc!==snapshot)throw new Error("Document changed; reopen the precision command");
+      if(mode==="specimen"||mode==="region"){
+        const candidate=mode==="region"?plateRegion(snapshot,ids,number("Start Z (mm)"),number("Depth (mm)")):
+          specimens.find(s=>s.id===choices.value)!;
+        apply.disabled=true;
+        const result=await kernel.build(candidate.document);
+        if(!precisionDialog.open||!form.isConnected||doc!==snapshot)return;
+        checkReference(result.statistics,candidate.volume,candidate.bounds);
+        selectedIds=[];selectedId=null;lastSurfaceZ=null;
+        change(candidate.document);setTool("select");
+      }else{
+        const op:Pattern=mode==="grid"?{kind:"grid",columns:number("Columns"),rows:number("Rows"),dx:number("X pitch (mm)"),dy:number("Y pitch (mm)")}:
+          mode==="radial"?{kind:"radial",count:number("Positions"),cx:number("Datum X (mm)"),cy:number("Datum Y (mm)")}:
+          mode==="mirror"?{kind:"mirror",axis:choices.value==="x"?"x":"y",at:number("Datum (mm)")}:
+          {kind:"offset",distance:number("Signed offset (mm)")};
+        const result=precisionCopies(snapshot,ids,op);
+        selectedIds=result.ids;selectedId=selectedIds.at(-1)??null;
+        change(result.document);
+      }
+      precisionDialog.close();
+    }catch(e){if(form.isConnected)error.textContent=e instanceof Error?e.message:String(e);}
+    finally{apply.disabled=false;}
+  };
+  precisionDialog.append(head,form);precisionDialog.showModal();
+}
+function exportSketch(kind:"svg"|"dxf"|"summary"):void{
+  safe(()=>{
+    const contents=kind==="svg"?sketchSVG(doc):kind==="dxf"?sketchDXF(doc):dimensionSummary(doc);
+    download(new Blob([contents],{type:kind==="svg"?"image/svg+xml":kind==="dxf"?"application/dxf":"application/json"}),
+      filename()+(kind==="summary"?".dimensions.json":".sketch."+kind));
+    status("Authored sketch / dimensions exported · not manufacturing contours");
+  });
+}
+
 const MENU:Record<string,[string,string][]> = {
- file:[["New project","file.new"],["Open project…","file.open"],["Save native project","file.save"],["Export STEP","file.step"]],
+ file:[["New project","file.new"],["Open project…","file.open"],["Save native project","file.save"],["Export STEP","file.step"],["Engineering specimens…","precision.specimen"],["Export sketch SVG","file.svg"],["Export sketch DXF","file.dxf"],["Export dimension summary","file.summary"]],
  sketch:[["Select","tool.select"],["Line / polyline","tool.line"],["Rectangle","tool.rectangle"],
    ["Centre rectangle","tool.centerRectangle"],["Circle","tool.circle"],["Regular polygon","tool.polygon"],
    ["Slot","tool.slot"],["Finish open line","line.finish"],["Close line outline","line.close"],
-   ["Duplicate selected","edit.duplicate"],["Delete selected","edit.delete"],["Exact properties","view.properties"]],
+   ["Duplicate selected","edit.duplicate"],["Delete selected","edit.delete"],["Exact properties","view.properties"],["Rectangular pattern…","precision.grid"],["Circular placement pattern…","precision.radial"],["Mirror copy…","precision.mirror"],["Offset copy…","precision.offset"]],
  model:[["Extrude / Cut (Auto)","feature.extrude"],["Add extrusion","model.add"],
    ["Subtract extrusion","model.cut"],["Feature history","view.history"],
-   ["Named parameters…","dialog.parameters"]],
+   ["Named parameters…","dialog.parameters"],["First plate with holes…","precision.region"]],
  view:[["Pan","tool.pan"],["Fit Solid View","view.fit"],["Grid and snapping…","dialog.grid"],["Profile list","view.profiles"],
    ["Properties","view.properties"],["History","view.history"],
    ["New floating view","view.float.new"],["Close floating views","view.float.close"],
@@ -1287,6 +1372,15 @@ function command(action:string):void{
     case "file.open":input("project-input").click();break;
     case "file.save":saveProject();break;
     case "file.step":void exportStep();break;
+    case "file.svg":exportSketch("svg");break;
+    case "file.dxf":exportSketch("dxf");break;
+    case "file.summary":exportSketch("summary");break;
+    case "precision.grid":precisionPanel("grid");break;
+    case "precision.radial":precisionPanel("radial");break;
+    case "precision.mirror":precisionPanel("mirror");break;
+    case "precision.offset":precisionPanel("offset");break;
+    case "precision.region":precisionPanel("region");break;
+    case "precision.specimen":precisionPanel("specimen");break;
     case "dialog.shortcuts":showShortcuts();break;
     case "dialog.grid":showGrid();break;
     case "dialog.navigation":showNavigation();break;
@@ -1737,7 +1831,7 @@ button("settings-import").onclick=()=>input("settings-input").click();
 
 const MODAL_SHORTCUT_BLOCKERS=[
   "shortcuts-dialog","grid-dialog","navigation-dialog",
-  "text-dialog","layout-dialog","parameters-dialog"
+  "text-dialog","layout-dialog","parameters-dialog","precision-dialog"
 ] as const;
 /** Preserve the browser's native editing/keyboard controls without allowing
  * nonmodal inspector focus to disable every CAD shortcut. Browser show()

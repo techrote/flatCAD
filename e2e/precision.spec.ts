@@ -1,0 +1,65 @@
+import {test,expect,type Page} from "@playwright/test";
+import {readFile} from "node:fs/promises";
+import {engineeringSpecimens} from "../src/specimens";
+async function menu(page:Page,group:string,command:string){
+  await page.locator('[data-menu="'+group+'"]').click();
+  await page.locator('[data-command="'+command+'"]').click();
+}
+async function project(page:Page){
+  return page.evaluate(()=>JSON.parse(localStorage.getItem("flatcad.project.v1")||"null"));
+}
+test("precision fabrication specimens: actual kernel volumes, reopen and STEP framing",async({page})=>{
+  test.setTimeout(300000);
+  await page.goto("/");
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  for(const s of engineeringSpecimens()){
+    await menu(page,"file","precision.specimen");
+    await page.getByLabel("Specimen",{exact:true}).selectOption(s.id);
+    await page.locator("#precision-apply").click();
+    await expect(page.locator("#precision-dialog")).toBeHidden();
+    await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+    const volume=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
+    expect(Math.abs(volume-s.volume)).toBeLessThan(Math.max(1e-6,s.volume*1e-7));
+    expect((await project(page)).name).toBe(s.name);
+    const box=JSON.parse((await page.locator("#status").getAttribute("data-bounds-mm"))!);
+    for(let i=0;i<2;i++)for(let j=0;j<3;j++)expect(Math.abs(box[i][j]-s.bounds[i][j])).toBeLessThan(1e-5);
+    const pending=page.waitForEvent("download");
+    await menu(page,"file","file.step");
+    const download=await pending;
+    expect((await readFile((await download.path())!,"utf8")).slice(0,300)).toContain("ISO-10303-21");
+  }
+  const saved=await project(page);
+  await page.reload();
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  expect(await project(page)).toEqual(saved);
+});
+test("precision fabrication pattern, region, undo and SVG download",async({page})=>{
+  await page.goto("/");
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  const doc={schemaVersion:2,name:"Region test",units:"mm",profiles:[
+    {id:"outer",kind:"rectangle",x:-50,y:-30,width:100,height:60},
+    {id:"hole",kind:"circle",x:-15,y:0,radius:3}
+  ],features:[]};
+  await page.locator("#project-input").setInputFiles({name:"region.flatcad.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))});
+  await expect(page.locator("#profile-count")).toHaveText("2 profiles");
+  await menu(page,"view","view.profiles");
+  await page.locator("#profile-list button").filter({hasText:"hole"}).click();
+  await menu(page,"sketch","precision.grid");
+  await page.getByLabel("Columns",{exact:true}).fill("2");await page.getByLabel("Rows",{exact:true}).fill("1");
+  await page.getByLabel("X pitch (mm)",{exact:true}).fill("30");
+  await page.locator("#precision-apply").click();
+  await expect(page.locator("#profile-count")).toHaveText("3 profiles");
+  await page.locator("#profile-list button").filter({hasText:"outer"}).click();
+  await page.locator("#profile-list button").filter({hasText:"hole"}).click({modifiers:["Control"]});
+  await page.locator("#profile-list button").filter({hasText:"precision_"}).click({modifiers:["Control"]});
+  await menu(page,"model","precision.region");
+  await page.getByLabel("Depth (mm)",{exact:true}).fill("-8");
+  await page.locator("#precision-apply").click();
+  await expect(page.locator("#precision-dialog")).toBeHidden();
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  expect(Math.abs(Number(await page.locator("#status").getAttribute("data-volume-mm3"))-(6000-18*Math.PI)*8)).toBeLessThan(.001);
+  await page.locator("#undo").click();await expect(page.locator("#feature-count")).toHaveText("0 operations");
+  await page.locator("#redo").click();await expect(page.locator("#feature-count")).toHaveText("3 operations");
+  const pending=page.waitForEvent("download");await menu(page,"file","file.svg");
+  const svg=await readFile((await (await pending).path())!,"utf8");expect(svg).toContain('width="102mm"');
+});

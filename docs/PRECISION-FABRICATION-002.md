@@ -1,0 +1,16 @@
+# Precision fabrication increment — Draft/HOLD
+
+Base: accepted main 50c2835f9b8eb6006fd7497c8b75d72085f9ecc0, PR #31. The independent documentation PR #32 is untouched.
+
+## Owner workflow
+
+- Select a closed sketch or a group; Sketch → Rectangular pattern creates independently editable copies at an exact XY pitch. Circular placement rotates centres around a numeric datum but does not rotate profiles. Mirror copies reflect across x = datum or y = datum. Offset copies preserve the original; supported rectangle offsets use square corners, circles and slots retain analytic radii. No live parametric pattern relationship is implied.
+- Start a new sketch; draw a rectangular outer contour and one or more internal circular or rectangular holes. Ctrl-select all and choose Model → First plate with holes. Enter signed Z/depth. A unique outer rectangle must strictly enclose every hole; overlapping/touching hole bounding boxes, unsupported contour types and existing solid history are deliberately refused. The worker must return the analytic volume and bounds before one atomic history commit.
+- File → Engineering specimens opens eight useful editable examples. Selecting Apply replaces the current project as one undoable edit **only** after worker volume and bounds checks. Save your current project first if you want an independent file.
+- File → Export sketch SVG/DXF exports authored XY entities, including open paths and contours used at different Z depths. This is **not** a projection of the final B-rep, planar Boolean region, machining profile or toolpath. SVG uses mm and a Y flip; DXF uses right-handed XY, $INSUNITS=4 (mm), LINE/CIRCLE/ARC, a minimal ASCII R2000 subset. Independent reader compatibility remains unqualified. Dimension summary JSON includes authored dimensions, feature starts and ends. Existing STEP export still originates from the actual worker B-rep.
+
+## Evidence boundaries
+
+Unit tests and real browser tests are included, with analytic reference volumes and bounds, kernel replay, native save/reopen, undo/redo, and STEP framing. STEP framing is not independent STEP readback. Volume/bounds are not a complete B-rep topology validity check. CI outcomes must be inspected on the candidate SHA. No local browser execution, portable Windows extraction, independent STEP/DXF reader, tolerance qualification, fabrication readiness or owner acceptance is claimed by this document.
+
+Not implemented: general planar arrangement, arbitrary arcs, tangent/parallel constraints, trim/extend, general contour offset, nested islands, arbitrary overlap Boolean regions, associative patterns, independent-body modeling, fillet/chamfer, DXF import, standalone portable launcher, performance instrumentation or worker restart.
