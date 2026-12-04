@@ -27,6 +27,7 @@ test("precision fabrication specimens: actual kernel volumes, reopen and STEP fr
     await menu(page,"file","file.step");
     const download=await pending;
     expect((await readFile((await download.path())!,"utf8")).slice(0,300)).toContain("ISO-10303-21");
+    await download.saveAs(test.info().outputPath("step-"+s.id+".step"));
   }
   const saved=await project(page);
   await page.reload();

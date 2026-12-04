@@ -1,0 +1,45 @@
+name: Precision fabrication independent STEP
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'e2e/precision.spec.ts'
+      - 'scripts/verify_precision_step.py'
+      - '.github/workflows/precision-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  step-readback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies and independent native OCCT reader
+        run: |
+          npm install --no-audit --no-fund
+          python -m pip install cadquery-ocp==7.8.1.1.post1
+          npx playwright install --with-deps chromium
+      - name: Compile application
+        run: npm run build
+      - name: Execute real browser precision campaign
+        run: npm run test:e2e -- --grep "precision fabrication"
+      - name: Verify exported STEP with independent native reader
+        if: always()
+        env:
+          FLATCAD_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/verify_precision_step.py test-results
+      - name: Retain positive and negative evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: precision-step-${{ github.event.pull_request.head.sha }}
+          path: test-results/
+          if-no-files-found: warn

@@ -14,3 +14,7 @@ Base: accepted main 50c2835f9b8eb6006fd7497c8b75d72085f9ecc0, PR #31. The indepe
 Unit tests and real browser tests are included, with analytic reference volumes and bounds, kernel replay, native save/reopen, undo/redo, and STEP framing. STEP framing is not independent STEP readback. Volume/bounds are not a complete B-rep topology validity check. CI outcomes must be inspected on the candidate SHA. No local browser execution, portable Windows extraction, independent STEP/DXF reader, tolerance qualification, fabrication readiness or owner acceptance is claimed by this document.
 
 Not implemented: general planar arrangement, arbitrary arcs, tangent/parallel constraints, trim/extend, general contour offset, nested islands, arbitrary overlap Boolean regions, associative patterns, independent-body modeling, fillet/chamfer, DXF import, standalone portable launcher, performance instrumentation or worker restart.
+
+## Independent STEP gate
+
+A dedicated PR workflow checks out the exact head, exports all eight specimens through real Chromium/WASM, then reopens those exact bytes in an independent native OCCT reader (CI-only `cadquery-ocp==7.8.1.1.post1`; no product dependency). `scripts/verify_precision_step.py` independently specifies analytic dimensions, checks B-rep validity, one solid, volume, bounds and SHA-256 per file, and preserves failures in JSON. The gate is not a production manufacturing certification, and its execution status must be read from Actions.
