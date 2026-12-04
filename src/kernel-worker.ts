@@ -2,7 +2,7 @@
 import opencascade from "replicad-opencascadejs";
 import wasmUrl from "replicad-opencascadejs/wasm?url";
 import { Sketcher } from "replicad";
-import { setOC, sketchRectangle, sketchCircle, measureVolume, type Shape3D } from "replicad";
+import { getOC, setOC, sketchRectangle, sketchCircle, measureVolume, type Shape3D } from "replicad";
 import { polygonPoints } from "./geometry";
 import { signedInterval } from "./signed-extrusion";
 import { validateDocument, type Feature, type Profile } from "./model";
@@ -83,7 +83,7 @@ function makeSolid(
       const tool=makeTool(profile,feature);
       let cutSnapshot:PreviewTool|null=null;
       if(frames&&feature.operation==="cut"){
-        cutSnapshot=measureAndMesh(tool);
+        try{cutSnapshot=measureAndMesh(tool);}catch(error){tool.delete();throw error;}
       }
       if(!result){
         result=tool;
@@ -107,8 +107,24 @@ function makeSolid(
   }
 }
 
-function measureAndMesh(solid:Shape3D):{mesh:GeometryMesh,statistics:KernelStatistics}{
+/** Pinned replicad-opencascadejs 1.1.0 exposes geometric BRepCheck and TopExp.
+ * This validates kernel topology/geometry, not machining tolerances or safety. */
+function validateSolid(solid:Shape3D):{volumeMm3:number;solidCount:number}{
+  if(solid.isNull)throw new Error("B-rep is null");
+  const oc=getOC(),analyzer=new oc.BRepCheck_Analyzer(solid.wrapped,true,false,true);
+  try{if(!analyzer.IsValid())throw new Error("OpenCascade BRepCheck rejected the solid");}
+  finally{analyzer.delete();}
+  const explorer=new oc.TopExp_Explorer(solid.wrapped,oc.TopAbs_ShapeEnum.TopAbs_SOLID);
+  let solidCount=0;
+  try{while(explorer.More()){solidCount++;explorer.Next();}}
+  finally{explorer.delete();}
   const volumeMm3=measureVolume(solid);
+  if(solidCount===0||!Number.isFinite(volumeMm3)||volumeMm3<=0)
+    throw new Error("B-rep has no positive-volume solid");
+  return {volumeMm3,solidCount};
+}
+function measureAndMesh(solid:Shape3D):{mesh:GeometryMesh,statistics:KernelStatistics}{
+  const {volumeMm3,solidCount}=validateSolid(solid);
   const bbox=solid.boundingBox;
   const boundsMm=bbox.bounds;
   bbox.delete();
@@ -141,7 +157,7 @@ function measureAndMesh(solid:Shape3D):{mesh:GeometryMesh,statistics:KernelStati
     throw new Error("B-rep produced non-finite bounds or mesh coordinates");
   if(faces.triangles.some(i=>!Number.isInteger(i)||i<0||i>=faces.vertices.length/3))
     throw new Error("B-rep produced invalid display triangle indices");
-  return {statistics:{volumeMm3,boundsMm},mesh:{
+  return {statistics:{volumeMm3,boundsMm,solidCount},mesh:{
     vertices:faces.vertices,triangles:faces.triangles,
     normals:faces.normals,edgeLines:edges.lines,topologyVertices
   }};
@@ -182,6 +198,7 @@ async function handle(request: KernelRequest): Promise<void> {
     const replayed=performance.now();
     try {
       if (request.action === "step") {
+        validateSolid(solid);
         const blob = solid.blobSTEP();
         worker.postMessage({ id: request.id, ok: true, action: "step", blob } satisfies KernelResponse);
         return;

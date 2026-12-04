@@ -7,6 +7,7 @@ export type GeometryMesh = {
 };
 export type KernelStatistics = {
   volumeMm3: number;
+  solidCount?:number;
   boundsMm: [[number, number, number], [number, number, number]];
 };
 export type PreviewTool = {mesh:GeometryMesh, statistics:KernelStatistics};

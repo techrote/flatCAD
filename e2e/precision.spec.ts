@@ -19,6 +19,7 @@ test("precision fabrication specimens: actual kernel volumes, reopen and STEP fr
     await expect(page.locator("#precision-dialog")).toBeHidden();
     await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
     const volume=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
+    await expect(page.locator("#status")).toHaveAttribute("data-solid-count","1");
     expect(Math.abs(volume-s.volume)).toBeLessThan(Math.max(1e-6,s.volume*1e-7));
     expect((await project(page)).name).toBe(s.name);
     const box=JSON.parse((await page.locator("#status").getAttribute("data-bounds-mm"))!);
@@ -86,6 +87,7 @@ test("precision fabrication nested island and disconnected region kernel witness
   await expect(page.locator("#precision-dialog")).toBeHidden();
   await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
   expect(Math.abs(Number(await page.locator("#status").getAttribute("data-volume-mm3"))-2*(309*Math.PI+100))).toBeLessThan(.001);
+  await expect(page.locator("#status")).toHaveAttribute("data-solid-count","3");
   const pending=page.waitForEvent("download");await menu(page,"file","file.step");
   await (await pending).saveAs(test.info().outputPath("step-region-forest.step"));
 });
@@ -155,4 +157,22 @@ test("precision fabrication analytic tangent arc, line alignment and native arc 
   await page.keyboard.press("e");await expect(page.locator("#status")).toContainText("Only closed");
   expect((await project(page)).features).toHaveLength(0);
   await page.reload();await expect(page.locator("#profile-count")).toHaveText("3 profiles");expect(await project(page)).toEqual(saved);
+});
+
+test("precision fabrication invalid zero-volume cut never commits",async({page})=>{
+  await page.goto("/");
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  const initial=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
+  await menu(page,"view","view.profiles");
+  await page.locator("#profile-list button").filter({hasText:"plate"}).click();
+  await menu(page,"model","model.cut");
+  await expect(page.locator("#extrude-flyout")).toBeVisible();
+  await page.locator("#extrude-preview").uncheck();
+  const before=await project(page);
+  await page.locator("#apply-extrude").click();
+  await expect(page.locator("#status")).toContainText("Operation refused");
+  await expect(page.locator("#extrude-flyout")).toBeVisible();
+  expect(await project(page)).toEqual(before);
+  expect(Number(await page.locator("#status").getAttribute("data-volume-mm3"))).toBeCloseTo(initial,6);
+  await page.locator("#cancel-extrude").click();
 });

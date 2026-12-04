@@ -133,8 +133,8 @@ export function plateRegion(doc:CadDocument,ids:readonly string[],z:number,depth
     [Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3])),Math.max(z,z+depth)]
   ]};
 }
-export function checkReference(stats:{volumeMm3:number;boundsMm:number[][]}|null,volume:number,bounds:number[][]):void{
-  if(!stats||!Number.isFinite(stats.volumeMm3)||Math.abs(stats.volumeMm3-volume)>Math.max(1e-6,Math.abs(volume)*1e-7)||
+export function checkReference(stats:{volumeMm3:number;boundsMm:number[][];solidCount?:number}|null,volume:number,bounds:number[][],expectedCount?:number):void{
+  if(!stats||(expectedCount!==undefined&&stats.solidCount!==expectedCount)||!Number.isFinite(stats.volumeMm3)||Math.abs(stats.volumeMm3-volume)>Math.max(1e-6,Math.abs(volume)*1e-7)||
     bounds.some((p,i)=>p.some((v,j)=>!Number.isFinite(stats.boundsMm[i]?.[j])||Math.abs(stats.boundsMm[i][j]-v)>1e-5)))
-    throw new Error("Kernel volume or bounds disagree with analytic reference; document not committed");
+    throw new Error("Kernel solid count, volume or bounds disagree with analytic reference; document not committed");
 }

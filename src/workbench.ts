@@ -775,9 +775,11 @@ function rebuild(preflight?:KernelBuild):void {
         ensureHistoryThumbnails();
       if(result.statistics){
         byId("status").dataset.volumeMm3=String(result.statistics.volumeMm3);
+        byId("status").dataset.solidCount=String(result.statistics.solidCount??0);
         byId("status").dataset.boundsMm=JSON.stringify(result.statistics.boundsMm);
       }else{
         delete byId("status").dataset.volumeMm3;
+        delete byId("status").dataset.solidCount;
         delete byId("status").dataset.boundsMm;
       }
       status(result.mesh?"Exact solid generated · "+result.statistics?.volumeMm3.toFixed(3)+" mm³":
@@ -1295,7 +1297,7 @@ function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specime
         apply.disabled=true;
         const result=await kernel.build(candidate.document);
         if(!precisionDialog.open||!form.isConnected||doc!==snapshot)return;
-        checkReference(result.statistics,candidate.volume,candidate.bounds);
+        checkReference(result.statistics,candidate.volume,candidate.bounds,"solidCount" in candidate?candidate.solidCount:1);
         selectedIds=[];selectedId=null;lastSurfaceZ=null;
         change(candidate.document,result);setTool("select");
       }else if(mode==="arc"||mode==="tangent"){
