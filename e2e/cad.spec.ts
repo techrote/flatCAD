@@ -1040,6 +1040,7 @@ test("named formulas in extrusion fields bind signed Z/depth and reject unknown 
   await expect(page.locator("#extrude-flyout")).toBeVisible();
   await page.locator("#extrude-depth").fill("rise+2");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   const data=await saveProject(page);
   const recent=data.features.at(-1);
   expect(recent.depth).toBe(6);

@@ -243,6 +243,7 @@ let history:CadDocument[]=[doc],historyIndex=0;
 let selectedId:string|null=null,selectedIds:string[]=[],activeTool:SketchTool="select";
 let activeMenu:string|null=null;
 let extrudeTarget:string|null=null,extrudeTargets:string[]=[];
+let extrudeCommitToken=0;
 let extrudeCursor:{x:number,y:number}|null=null;
 let facePickField:"z"|"depth"="depth";
 let lastSurfaceZ:number|null=null;
@@ -519,12 +520,14 @@ function persistPreferences():void{
     if(extrudeTarget)positionExtrudeMenu();
   }catch(error){status("Settings invalid: "+String(error),true);}
 }
-function change(next:CadDocument):void{
+function change(next:CadDocument,preflight?:KernelBuild):void{
   historyPanel.clearSelection();
   doc=validateDocument(unbindDirectEdits(doc,next));
+  // A preflight mesh is reusable only when the canonical committed document is identical.
+  const exact=preflight&&JSON.stringify(doc)===JSON.stringify(next)?preflight:undefined;
   history=[...history.slice(0,historyIndex+1),doc].slice(-100);
   historyIndex=history.length-1;
-  persistDocument();render();rebuild();
+  persistDocument();render();rebuild(exact);
 }
 function undoRedo(next:number):void{
   if(next<0||next>=history.length)return;
@@ -738,7 +741,7 @@ function duplicateSelected():void {
   selectedIds=copies.map(p=>p.id);selectedId=selectedIds.at(-1)??null;
   change(next);
 }
-function rebuild():void {
+function rebuild(preflight?:KernelBuild):void {
   const n=++generation;
   ++previewToken;
   ++thumbnailToken;
@@ -752,10 +755,12 @@ function rebuild():void {
   status(snapshot.features.length?"Regenerating exact solid…":"Sketch ready · press E on a closed shape");
   buildTimer=setTimeout(async()=>{
     try{
-      const result=await kernel.build(snapshot);
+      const result=preflight??await kernel.build(snapshot);
       if(n!==generation)return;
       lastStats=result.statistics;
       committedBuild=result;
+      if(result.timing)byId("status").dataset.kernelTiming=JSON.stringify(result.timing);
+      else delete byId("status").dataset.kernelTiming;
       setVolume(result.statistics?.volumeMm3??null);
       setFaceElevationsAll(snapshot.features.flatMap(f=>[f.z,f.z+f.depth]));
       if(extrudeTargets.length&&input("extrude-preview").checked){
@@ -835,6 +840,8 @@ function restoreCommittedPreview():void {
   // If a rebuild has not returned, keep displaying the previous valid mesh.
 }
 function closeExtrude():void {
+  ++extrudeCommitToken;
+  button("apply-extrude").disabled=false;
   extrudeCursor=null;
   ++previewToken;
   clearTimeout(previewTimer);
@@ -1161,28 +1168,35 @@ function openExtrude(id?:string,operation?:"add"|"cut",at?:Point2):void {
   facePickField="depth";
   input("extrude-depth").focus();
 }
-function applyExtrude():void {
-  if(!extrudeTargets.length)return;
-  const mode=resolveMode();
-  const zExpr=input("extrude-z").value.trim(),depthExpr=input("extrude-depth").value.trim();
-  const ids=[...extrudeTargets];
-  safe(()=>{
+async function applyExtrude():Promise<void> {
+  const apply=button("apply-extrude");
+  if(!extrudeTargets.length||apply.disabled)return;
+  const snapshot=doc,mode=resolveMode(),token=++extrudeCommitToken;
+  const zExpr=input("extrude-z").value.trim(),depthExpr=input("extrude-depth").value.trim(),ids=[...extrudeTargets];
+  try{
     const {z,depth}=extrusionNumbers();
-    // One atomic history action; bind the new exact scalar values to formulas.
-    const result=documentWithExtrusions(doc,ids,mode,z,depth);
-    const newFeatures=result.features.slice(doc.features.length);
-    const bindings=[...(result.bindings??[])];
+    const result=documentWithExtrusions(snapshot,ids,mode,z,depth);
+    const newFeatures=result.features.slice(snapshot.features.length),bindings=[...(result.bindings??[])];
     for(const feature of newFeatures){
-      if(!isNumericLiteral(zExpr))
-        bindings.push({target:"feature:"+feature.id+":z",expression:zExpr});
-      if(!isNumericLiteral(depthExpr))
-        bindings.push({target:"feature:"+feature.id+":depth",expression:depthExpr});
+      if(!isNumericLiteral(zExpr))bindings.push({target:"feature:"+feature.id+":z",expression:zExpr});
+      if(!isNumericLiteral(depthExpr))bindings.push({target:"feature:"+feature.id+":depth",expression:depthExpr});
     }
     const bound=validateDocument({...result,bindings});
+    apply.disabled=true;clearTimeout(previewTimer);++previewToken;
+    status("Checking exact solid before committing…");
+    const evaluated=await kernel.build(bound);
+    if(token!==extrudeCommitToken||doc!==snapshot)return;
+    if(input("extrude-z").value.trim()!==zExpr||input("extrude-depth").value.trim()!==depthExpr||
+      resolveMode()!==mode||JSON.stringify(extrudeTargets)!==JSON.stringify(ids)){
+      status("Extrusion changed during validation; apply again",true);return;
+    }
+    if(!evaluated.mesh||!evaluated.statistics||!Number.isFinite(evaluated.statistics.volumeMm3)||evaluated.statistics.volumeMm3<=0)
+      throw new Error("Kernel did not return a positive-volume solid");
     closeExtrude();
-    change(bound);
-    setTool("select");
-  });
+    change(bound,evaluated);setTool("select");
+  }catch(error){
+    if(token===extrudeCommitToken){restoreCommittedPreview();previewError(error);status("Operation refused: "+String(error),true);}
+  }finally{if(token===extrudeCommitToken)apply.disabled=false;}
 }
 function toggleDetails(id:string):void{byId<HTMLDetailsElement>(id).open=true;closeMenu();}
 function download(blob:Blob,filename:string):void {
@@ -1272,7 +1286,7 @@ function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specime
         if(!precisionDialog.open||!form.isConnected||doc!==snapshot)return;
         checkReference(result.statistics,candidate.volume,candidate.bounds);
         selectedIds=[];selectedId=null;lastSurfaceZ=null;
-        change(candidate.document);setTool("select");
+        change(candidate.document,result);setTool("select");
       }else{
         const op:Pattern=mode==="grid"?{kind:"grid",columns:number("Columns"),rows:number("Rows"),dx:number("X pitch (mm)"),dy:number("Y pitch (mm)")}:
           mode==="radial"?{kind:"radial",count:number("Positions"),cx:number("Datum X (mm)"),cy:number("Datum Y (mm)")}:
@@ -1305,7 +1319,7 @@ const MENU:Record<string,[string,string][]> = {
    ["Duplicate selected","edit.duplicate"],["Delete selected","edit.delete"],["Exact properties","view.properties"],["Rectangular pattern…","precision.grid"],["Circular placement pattern…","precision.radial"],["Mirror copy…","precision.mirror"],["Offset copy…","precision.offset"]],
  model:[["Extrude / Cut (Auto)","feature.extrude"],["Add extrusion","model.add"],
    ["Subtract extrusion","model.cut"],["Feature history","view.history"],
-   ["Named parameters…","dialog.parameters"],["First plate with holes…","precision.region"]],
+   ["Named parameters…","dialog.parameters"],["First plate with holes…","precision.region"],["Restart CAD kernel","model.kernel.restart"]],
  view:[["Pan","tool.pan"],["Fit Solid View","view.fit"],["Grid and snapping…","dialog.grid"],["Profile list","view.profiles"],
    ["Properties","view.properties"],["History","view.history"],
    ["New floating view","view.float.new"],["Close floating views","view.float.close"],
@@ -1360,6 +1374,7 @@ function command(action:string):void{
     case "feature.extrude":openExtrude();break;
     case "model.add":openExtrude(undefined,"add");break;
     case "model.cut":openExtrude(undefined,"cut");break;
+    case "model.kernel.restart":closeExtrude();kernel.restart();rebuild();break;
     case "edit.delete":safe(removeSelected);break;
     case "edit.duplicate":safe(duplicateSelected);break;
     case "edit.undo":undoRedo(historyIndex-1);break;

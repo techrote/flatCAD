@@ -30,3 +30,7 @@ Export uses LWPOLYLINE for closed/open straight profiles, native CIRCLE and anal
 ## Portable evaluator
 
 A Windows x64 qualification workflow checks out the PR head, builds the local static bundle, packages a pinned Node 22.16.0 runtime and loopback-only dependency-free server, verifies extracted payload hashes and source SHA, then runs the real Firefox golden and precision campaigns against the extracted directory. A package is uploaded only if extraction and browser acceptance succeed. It is an internal owner evaluator; dependency licensing/source compliance and release authorization remain separate. No system install, firewall changes, or external application requests are intended.
+
+## Transactional extrusion and worker recovery
+
+New Add/Cut operations now preflight the exact candidate in the existing worker, reject invalid/non-positive-volume results, and commit only if source, selection and numeric inputs remain current. Preflight results may be reused only for identical canonical documents. Legacy retrospective editing still uses last-valid-display recovery. Worker requests are generation-fenced, bounded to 12 pending calls, time out at 180 s, and reject on worker failure; retry or Model → Restart CAD kernel starts a fresh worker. Timings expose validation, initialization, replay (including any history meshes), final meshing, worker total and round trip separately. They are diagnostics, not a performance acceptance claim. Synthetic worker fault tests and real restart/measure browser witness added.

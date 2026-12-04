@@ -136,6 +136,10 @@ function measureAndMesh(solid:Shape3D):{mesh:GeometryMesh,statistics:KernelStati
   }
   const faces=solid.mesh({tolerance:.08,angularTolerance:.2});
   const edges=solid.meshEdges({tolerance:.08,angularTolerance:.2});
+  if(boundsMm.flat().some(v=>!Number.isFinite(v))||[faces.vertices,faces.normals,edges.lines,topologyVertices].some(a=>a.some(v=>!Number.isFinite(v))))
+    throw new Error("B-rep produced non-finite bounds or mesh coordinates");
+  if(faces.triangles.some(i=>!Number.isInteger(i)||i<0||i>=faces.vertices.length/3))
+    throw new Error("B-rep produced invalid display triangle indices");
   return {statistics:{volumeMm3,boundsMm},mesh:{
     vertices:faces.vertices,triangles:faces.triangles,
     normals:faces.normals,edgeLines:edges.lines,topologyVertices
@@ -160,7 +164,9 @@ function makeCutTool(
 
 async function handle(request: KernelRequest): Promise<void> {
   try {
+    const started=performance.now();
     const document = validateDocument(request.document);
+    const validated=performance.now();
     if (!document.features.length) {
       if (request.action === "step") throw new Error("Add an extrusion before exporting STEP");
       worker.postMessage({ id: request.id, ok: true, action: "build", mesh: null, statistics: null, cutTool: null,
@@ -168,9 +174,11 @@ async function handle(request: KernelRequest): Promise<void> {
       return;
     }
     await initialize();
+    const initialized=performance.now();
     const historyFrames:KernelHistoryFrame[]=[];
     const solid = makeSolid(document,request.includeHistory?historyFrames:undefined);
     if (!solid) throw new Error("No solid created");
+    const replayed=performance.now();
     try {
       if (request.action === "step") {
         const blob = solid.blobSTEP();
@@ -182,8 +190,10 @@ async function handle(request: KernelRequest): Promise<void> {
         ? {mesh:snapshot.mesh,statistics:snapshot.statistics}
         : measureAndMesh(solid);
       const cutTool=makeCutTool(document,request.cutToolFeatureIds??[]);
+      const finished=performance.now();
       worker.postMessage({
-        id:request.id,ok:true,action:"build",mesh,statistics,cutTool,historyFrames
+        id:request.id,ok:true,action:"build",mesh,statistics,cutTool,historyFrames,
+        timing:{validationMs:validated-started,initializeMs:initialized-validated,replayMs:replayed-initialized,meshMs:finished-replayed,workerTotalMs:finished-started}
       } satisfies KernelResponse);
     } finally {
       solid.delete();

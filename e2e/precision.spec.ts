@@ -109,3 +109,16 @@ test("precision fabrication DXF import/export, invalid refusal and keyboard auth
   const download=await pending;await download.saveAs(test.info().outputPath("sketch-circle.dxf"));
   expect((await readFile((await download.path())!,"utf8"))).toContain("\nCIRCLE\n");
 });
+
+test("precision fabrication worker restart and timed source replay",async({page})=>{
+  await page.goto("/");
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  const before=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
+  await menu(page,"model","model.kernel.restart");
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  expect(Number(await page.locator("#status").getAttribute("data-volume-mm3"))).toBeCloseTo(before,6);
+  const timing=JSON.parse((await page.locator("#status").getAttribute("data-kernel-timing"))!);
+  for(const key of ["validationMs","initializeMs","replayMs","meshMs","workerTotalMs","roundTripMs"])
+    expect(Number.isFinite(timing[key])&&timing[key]>=0).toBe(true);
+  await test.info().attach("kernel-timing",{body:JSON.stringify(timing,null,2),contentType:"application/json"});
+});
