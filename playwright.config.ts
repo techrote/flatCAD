@@ -3,6 +3,7 @@ import { defineConfig } from "@playwright/test";
 // Optional cross-browser acceptance; ordinary CI remains pinned to Chromium.
 const browserName=process.env.FLATCAD_E2E_BROWSER==="firefox"?"firefox":"chromium";
 
+const externalURL=process.env.FLATCAD_E2E_EXTERNAL_URL;
 export default defineConfig({
   testDir: "e2e",
   timeout: 150_000,
@@ -11,7 +12,7 @@ export default defineConfig({
   workers: 1,
   reporter: [["line"]],
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL: externalURL??"http://127.0.0.1:4173",
     browserName,
     // Linux Firefox's software WebGL path is qualified in headed Xvfb mode.
     headless: process.env.FLATCAD_E2E_HEADED !== "1",
@@ -27,7 +28,7 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure"
   },
-  webServer: {
+  webServer: externalURL?undefined:{
     command: "npm run preview",
     url: "http://127.0.0.1:4173",
     timeout: 120_000,

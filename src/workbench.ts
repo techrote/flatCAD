@@ -5,7 +5,12 @@ import {
   DEMO, appendFeature, appendProfile, deleteFeature, deleteProfile, newId, updateProfile, validateDocument,
   type CadDocument, type Feature, type Profile, type Point2
 } from "./model";
-import { isClosed, translate } from "./geometry";
+import { isClosed, translate, normalizeAngle } from "./geometry";
+import {tangentArc,editLine} from "./drafting";
+import {precisionCopies,plateRegion,checkReference,type Pattern} from "./precision";
+import {engineeringSpecimens} from "./specimens";
+import {importSketchDXF} from "./dxf-import";
+import {sketchSVG,sketchDXF,dimensionSummary} from "./sketch-interchange";
 import { nextSelection, selectedProfiles, suggestGroupOperation, documentWithExtrusions, documentWithMovedProfiles } from "./selection";
 import { placeExtrudeMenu } from "./extrude-placement";
 import { depthToFace } from "./signed-extrusion";
@@ -58,6 +63,7 @@ root.innerHTML=[
   '    <button id="quick-extrude" class="button primary" title="Extrude or cut selected profile (E)">Extrude <kbd>E</kbd></button>',
   '    <input type="file" id="project-input" accept=".json,.flatcad.json,application/json" hidden>',
   '    <input type="file" id="settings-input" accept=".json,application/json" hidden>',
+  '    <input type="file" id="dxf-input" accept=".dxf" hidden>',
   '  </header>',
   '  <main id="workbench-layout" class="workspace workbench-layout">',
   '    <section class="panel sketch-section workbench-sketch">',
@@ -238,6 +244,7 @@ let history:CadDocument[]=[doc],historyIndex=0;
 let selectedId:string|null=null,selectedIds:string[]=[],activeTool:SketchTool="select";
 let activeMenu:string|null=null;
 let extrudeTarget:string|null=null,extrudeTargets:string[]=[];
+let extrudeCommitToken=0;
 let extrudeCursor:{x:number,y:number}|null=null;
 let facePickField:"z"|"depth"="depth";
 let lastSurfaceZ:number|null=null;
@@ -514,12 +521,14 @@ function persistPreferences():void{
     if(extrudeTarget)positionExtrudeMenu();
   }catch(error){status("Settings invalid: "+String(error),true);}
 }
-function change(next:CadDocument):void{
+function change(next:CadDocument,preflight?:KernelBuild):void{
   historyPanel.clearSelection();
   doc=validateDocument(unbindDirectEdits(doc,next));
+  // A preflight mesh is reusable only when the canonical committed document is identical.
+  const exact=preflight&&JSON.stringify(doc)===JSON.stringify(next)?preflight:undefined;
   history=[...history.slice(0,historyIndex+1),doc].slice(-100);
   historyIndex=history.length-1;
-  persistDocument();render();rebuild();
+  persistDocument();render();rebuild(exact);
 }
 function undoRedo(next:number):void{
   if(next<0||next>=history.length)return;
@@ -635,6 +644,7 @@ function renderProperties():void{
   switch(p.kind){
     case "rectangle":add("x",p.x,"Left X");add("y",p.y,"Bottom Y");add("width",p.width);add("height",p.height);break;
     case "circle":add("x",p.x,"Centre X");add("y",p.y,"Centre Y");add("radius",p.radius);break;
+    case "arc":add("x",p.x,"Centre X");add("y",p.y,"Centre Y");add("radius",p.radius);add("start",p.start,"Start °");add("sweep",p.sweep,"CCW sweep °");break;
     case "polygon":add("x",p.x,"Centre X");add("y",p.y,"Centre Y");add("radius",p.radius);
       add("sides",p.sides);add("rotation",p.rotation,"Rotation °");break;
     case "slot":add("x1",p.x1,"Start X");add("y1",p.y1,"Start Y");add("x2",p.x2,"End X");
@@ -660,6 +670,9 @@ function renderProperties():void{
   for(const [name,fn] of [
     ["Extrude / Cut",()=>openExtrude(p.id)],
     ["Duplicate",()=>duplicateSelected()],
+    ["Pattern…",()=>precisionPanel("grid")],
+    ["Mirror…",()=>precisionPanel("mirror")],
+    ["Offset…",()=>precisionPanel("offset")],
     ["Delete",()=>removeSelected()]
   ] as [string,()=>void][]){
     const b=document.createElement("button");b.className="button";b.textContent=name;b.onclick=fn;actions.append(b);
@@ -672,7 +685,7 @@ function renderProfileList():void{
     const row=document.createElement("button");
     row.className="profile-item"+(selectedIds.includes(p.id)?" selected":"");
     row.setAttribute("aria-pressed",String(selectedIds.includes(p.id)));
-    row.textContent=(p.kind==="path"&&!p.closed?"╱ ":"▭ ")+p.kind+" · "+p.id.slice(0,15);
+    row.textContent=(!isClosed(p)?"╱ ":"▭ ")+p.kind+" · "+p.id.slice(0,15);
     row.onclick=event=>selectProfile(p.id,event.ctrlKey||event.metaKey);target.append(row);
   }
   if(!doc.profiles.length)target.textContent="Empty sketch — draw a profile.";
@@ -730,7 +743,7 @@ function duplicateSelected():void {
   selectedIds=copies.map(p=>p.id);selectedId=selectedIds.at(-1)??null;
   change(next);
 }
-function rebuild():void {
+function rebuild(preflight?:KernelBuild):void {
   const n=++generation;
   ++previewToken;
   ++thumbnailToken;
@@ -744,10 +757,12 @@ function rebuild():void {
   status(snapshot.features.length?"Regenerating exact solid…":"Sketch ready · press E on a closed shape");
   buildTimer=setTimeout(async()=>{
     try{
-      const result=await kernel.build(snapshot);
+      const result=preflight??await kernel.build(snapshot);
       if(n!==generation)return;
       lastStats=result.statistics;
       committedBuild=result;
+      if(result.timing)byId("status").dataset.kernelTiming=JSON.stringify(result.timing);
+      else delete byId("status").dataset.kernelTiming;
       setVolume(result.statistics?.volumeMm3??null);
       setFaceElevationsAll(snapshot.features.flatMap(f=>[f.z,f.z+f.depth]));
       if(extrudeTargets.length&&input("extrude-preview").checked){
@@ -760,9 +775,11 @@ function rebuild():void {
         ensureHistoryThumbnails();
       if(result.statistics){
         byId("status").dataset.volumeMm3=String(result.statistics.volumeMm3);
+        byId("status").dataset.solidCount=String(result.statistics.solidCount??0);
         byId("status").dataset.boundsMm=JSON.stringify(result.statistics.boundsMm);
       }else{
         delete byId("status").dataset.volumeMm3;
+        delete byId("status").dataset.solidCount;
         delete byId("status").dataset.boundsMm;
       }
       status(result.mesh?"Exact solid generated · "+result.statistics?.volumeMm3.toFixed(3)+" mm³":
@@ -827,6 +844,8 @@ function restoreCommittedPreview():void {
   // If a rebuild has not returned, keep displaying the previous valid mesh.
 }
 function closeExtrude():void {
+  ++extrudeCommitToken;
+  button("apply-extrude").disabled=false;
   extrudeCursor=null;
   ++previewToken;
   clearTimeout(previewTimer);
@@ -1153,28 +1172,35 @@ function openExtrude(id?:string,operation?:"add"|"cut",at?:Point2):void {
   facePickField="depth";
   input("extrude-depth").focus();
 }
-function applyExtrude():void {
-  if(!extrudeTargets.length)return;
-  const mode=resolveMode();
-  const zExpr=input("extrude-z").value.trim(),depthExpr=input("extrude-depth").value.trim();
-  const ids=[...extrudeTargets];
-  safe(()=>{
+async function applyExtrude():Promise<void> {
+  const apply=button("apply-extrude");
+  if(!extrudeTargets.length||apply.disabled)return;
+  const snapshot=doc,mode=resolveMode(),token=++extrudeCommitToken;
+  const zExpr=input("extrude-z").value.trim(),depthExpr=input("extrude-depth").value.trim(),ids=[...extrudeTargets];
+  try{
     const {z,depth}=extrusionNumbers();
-    // One atomic history action; bind the new exact scalar values to formulas.
-    const result=documentWithExtrusions(doc,ids,mode,z,depth);
-    const newFeatures=result.features.slice(doc.features.length);
-    const bindings=[...(result.bindings??[])];
+    const result=documentWithExtrusions(snapshot,ids,mode,z,depth);
+    const newFeatures=result.features.slice(snapshot.features.length),bindings=[...(result.bindings??[])];
     for(const feature of newFeatures){
-      if(!isNumericLiteral(zExpr))
-        bindings.push({target:"feature:"+feature.id+":z",expression:zExpr});
-      if(!isNumericLiteral(depthExpr))
-        bindings.push({target:"feature:"+feature.id+":depth",expression:depthExpr});
+      if(!isNumericLiteral(zExpr))bindings.push({target:"feature:"+feature.id+":z",expression:zExpr});
+      if(!isNumericLiteral(depthExpr))bindings.push({target:"feature:"+feature.id+":depth",expression:depthExpr});
     }
     const bound=validateDocument({...result,bindings});
+    apply.disabled=true;clearTimeout(previewTimer);++previewToken;
+    status("Checking exact solid before committing…");
+    const evaluated=await kernel.build(bound);
+    if(token!==extrudeCommitToken||doc!==snapshot)return;
+    if(input("extrude-z").value.trim()!==zExpr||input("extrude-depth").value.trim()!==depthExpr||
+      resolveMode()!==mode||JSON.stringify(extrudeTargets)!==JSON.stringify(ids)){
+      status("Extrusion changed during validation; apply again",true);return;
+    }
+    if(!evaluated.mesh||!evaluated.statistics||!Number.isFinite(evaluated.statistics.volumeMm3)||evaluated.statistics.volumeMm3<=0)
+      throw new Error("Kernel did not return a positive-volume solid");
     closeExtrude();
-    change(bound);
-    setTool("select");
-  });
+    change(bound,evaluated);setTool("select");
+  }catch(error){
+    if(token===extrudeCommitToken){restoreCommittedPreview();previewError(error);status("Operation refused: "+String(error),true);}
+  }finally{if(token===extrudeCommitToken)apply.disabled=false;}
 }
 function toggleDetails(id:string):void{byId<HTMLDetailsElement>(id).open=true;closeMenu();}
 function download(blob:Blob,filename:string):void {
@@ -1189,7 +1215,7 @@ function saveProject():void{
 }
 function newProject():void {
   lastSurfaceZ=null;
-  selectedId=null;closeExtrude();
+  selectedIds=[];selectedId=null;closeExtrude();
   change({schemaVersion:2,name:"Untitled part",units:"mm",profiles:[],features:[]});
   setTool("select");
 }
@@ -1197,7 +1223,7 @@ async function openProject(file:File):Promise<void>{
   if(file.size>2_000_000)throw new Error("Project exceeds 2 MB");
   const loaded=validateDocument(JSON.parse(await file.text()));
   historyPanel.clearSelection();
-  doc=loaded;history=[doc];historyIndex=0;selectedId=null;lastSurfaceZ=null;
+  doc=loaded;history=[doc];historyIndex=0;selectedIds=[];selectedId=null;lastSurfaceZ=null;
   persistDocument();closeExtrude();render();rebuild();
   status("Project loaded · "+doc.profiles.length+" profiles");
 }
@@ -1210,15 +1236,118 @@ async function exportStep():Promise<void>{
     download(blob,filename()+".step");status("STEP exported · independent reader qualification remains required");
   }catch(error){status("STEP export failed: "+String(error),true);}
 }
+/** Optional precision dialog; preserves the accepted sketch and floating-view controls. */
+const precisionDialog=document.createElement("dialog");
+precisionDialog.id="precision-dialog";precisionDialog.className="settings-dialog";
+precisionDialog.setAttribute("aria-label","Precision fabrication");
+document.body.append(precisionDialog);
+precisionDialog.addEventListener("close",()=>{if(!precisionDialog.open)canvas.setRegionPreview([]);});
+function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specimen"|"arc"|"tangent"|"line-edit"):void{
+  closeExtrude();
+  const snapshot=doc,ids=[...selectedIds];
+  const title={grid:"Rectangular pattern",radial:"Circular placement pattern",mirror:"Mirror copy",offset:"Offset copy",region:"First plate with holes",specimen:"Engineering specimens",arc:"Circular arc",tangent:"Tangent arc from line","line-edit":"Align / trim / extend line"}[mode];
+  const explanation={grid:"Create independent copies; pitch is in XY millimetres.",radial:"Rotate centre positions around the datum; profile orientations stay unchanged.",mirror:"Reflect a copy across x = datum or y = datum.",offset:"Square-corner rectangle, circle or slot offset; original retained.",region:"Select separated or nested circles and rectangles. Even/odd filling; crossing/touching contours refused. New first solid only; kernel checked before commit.",specimen:"Load an editable example as one undoable change. Current project is replaced only after kernel reference checks.",arc:"Exact open circular arc, CCW from start angle. It is not an extrudable region.",tangent:"Select one two-point line. Positive turn bends left, negative turn right; creates an independent arc.","line-edit":"For parallel, perpendicular or trim/extend, Ctrl-select the reference first and target second. Moves one endpoint; no persistent constraint."}[mode];
+  precisionDialog.replaceChildren();
+  const head=document.createElement("div");head.className="dialog-head";
+  const heading=document.createElement("strong");heading.textContent=title;head.append(heading);
+  const form=document.createElement("form");form.className="dialog-scroll";
+  const description=document.createElement("p");description.textContent=explanation;form.append(description);
+  const fields=new Map<string,HTMLInputElement>();
+  const field=(name:string,value:number,step="any")=>{
+    const label=document.createElement("label");label.className="field";label.textContent=name;
+    const el=document.createElement("input");el.type="number";el.required=true;el.step=step;el.value=String(value);el.setAttribute("aria-label",name);
+    fields.set(name,el);label.append(el);form.append(label);
+  };
+  const choices=document.createElement("select");choices.setAttribute("aria-label",mode==="specimen"?"Specimen":mode==="tangent"?"Line endpoint":mode==="line-edit"?"Line operation":"Mirror axis");
+  const specimens=mode==="specimen"?engineeringSpecimens():[];
+  const info=document.createElement("p");info.className="navigation-hint";
+  if(mode==="grid"){field("Columns",3,"1");field("Rows",2,"1");field("X pitch (mm)",20);field("Y pitch (mm)",20);}
+  if(mode==="radial"){field("Positions",6,"1");field("Datum X (mm)",0);field("Datum Y (mm)",0);}
+  if(mode==="mirror"){
+    choices.add(new Option("x = datum (vertical axis)","x"));choices.add(new Option("y = datum (horizontal axis)","y"));form.append(choices);field("Datum (mm)",0);
+  }
+  if(mode==="offset")field("Signed offset (mm)",1);
+  const endpoint=document.createElement("select");endpoint.setAttribute("aria-label","Moving endpoint");
+  endpoint.add(new Option("End","end"));endpoint.add(new Option("Start","start"));
+  if(mode==="arc"){field("Centre X (mm)",0);field("Centre Y (mm)",0);field("Radius (mm)",10);field("Start angle (°)",0);field("CCW sweep (°)",90);}
+  if(mode==="tangent"){choices.add(new Option("Line end","end"));choices.add(new Option("Line start","start"));form.append(choices);field("Radius (mm)",10);field("Signed turn (°)",90);}
+  if(mode==="line-edit"){
+    for(const [value,label] of [["horizontal","Horizontal"],["vertical","Vertical"],["parallel","Parallel"],["perpendicular","Perpendicular"],["trim-extend","Trim / extend to reference"]])
+      choices.add(new Option(label,value));
+    form.append(choices,endpoint);
+  }
+  if(mode==="region"){
+    field("Start Z (mm)",0);field("Depth (mm)",5);
+    try{const preview=plateRegion(snapshot,ids,0,1);canvas.setRegionPreview(ids);
+      info.textContent="Selected even/odd region · "+preview.solidCount+" solid component(s) · "+preview.volume.toFixed(3)+" mm²";
+    }catch(error){canvas.setRegionPreview([]);info.textContent=String(error);}
+    form.append(info);
+  }
+  if(mode==="specimen"){
+    for(const s of specimens)choices.add(new Option(s.name,s.id));
+    const describe=()=>{const s=specimens.find(v=>v.id===choices.value);info.textContent=s?s.description+" · reference volume "+s.volume.toFixed(3)+" mm³":"";};
+    choices.onchange=describe;form.append(choices,info);describe();
+  }
+  const error=document.createElement("div");error.className="validation-error";error.setAttribute("role","alert");form.append(error);
+  const footer=document.createElement("div");footer.className="form-actions";
+  const cancel=document.createElement("button");cancel.type="button";cancel.className="button";cancel.textContent="Cancel";
+  const apply=document.createElement("button");apply.type="submit";apply.className="button primary";apply.textContent="Apply";apply.id="precision-apply";
+  cancel.onclick=()=>precisionDialog.close();footer.append(cancel,apply);form.append(footer);
+  const number=(name:string)=>{const el=fields.get(name)!;if(!el.value.trim()||!Number.isFinite(el.valueAsNumber))throw new Error("Invalid "+name);return el.valueAsNumber;};
+  form.onsubmit=async event=>{
+    event.preventDefault();if(apply.disabled)return;error.textContent="";
+    try{
+      if(doc!==snapshot)throw new Error("Document changed; reopen the precision command");
+      if(mode==="specimen"||mode==="region"){
+        const candidate=mode==="region"?plateRegion(snapshot,ids,number("Start Z (mm)"),number("Depth (mm)")):
+          specimens.find(s=>s.id===choices.value)!;
+        apply.disabled=true;
+        const result=await kernel.build(candidate.document);
+        if(!precisionDialog.open||!form.isConnected||doc!==snapshot)return;
+        checkReference(result.statistics,candidate.volume,candidate.bounds,"solidCount" in candidate?candidate.solidCount:1);
+        selectedIds=[];selectedId=null;lastSurfaceZ=null;
+        change(candidate.document,result);setTool("select");
+      }else if(mode==="arc"||mode==="tangent"){
+        if(mode==="tangent"&&ids.length!==1)throw new Error("Select one standalone line");
+        const arc:Profile=mode==="arc"?{id:newId("arc"),kind:"arc",x:number("Centre X (mm)"),y:number("Centre Y (mm)"),radius:number("Radius (mm)"),start:normalizeAngle(number("Start angle (°)")),sweep:number("CCW sweep (°)")}:
+          tangentArc(snapshot.profiles.find(p=>p.id===ids[0]),choices.value==="start"?"start":"end",number("Radius (mm)"),number("Signed turn (°)"));
+        const next=appendProfile(snapshot,arc);
+        selectedIds=[arc.id];selectedId=arc.id;change(next);setTool("select");
+      }else if(mode==="line-edit"){
+        change(editLine(snapshot,ids,choices.value as Parameters<typeof editLine>[2],endpoint.value==="start"?"start":"end"));setTool("select");
+      }else{
+        const op:Pattern=mode==="grid"?{kind:"grid",columns:number("Columns"),rows:number("Rows"),dx:number("X pitch (mm)"),dy:number("Y pitch (mm)")}:
+          mode==="radial"?{kind:"radial",count:number("Positions"),cx:number("Datum X (mm)"),cy:number("Datum Y (mm)")}:
+          mode==="mirror"?{kind:"mirror",axis:choices.value==="x"?"x":"y",at:number("Datum (mm)")}:
+          {kind:"offset",distance:number("Signed offset (mm)")};
+        const result=precisionCopies(snapshot,ids,op);
+        selectedIds=result.ids;selectedId=selectedIds.at(-1)??null;
+        change(result.document);
+      }
+      precisionDialog.close();
+    }catch(e){if(form.isConnected)error.textContent=e instanceof Error?e.message:String(e);}
+    finally{apply.disabled=false;}
+  };
+  precisionDialog.append(head,form);precisionDialog.showModal();
+}
+function exportSketch(kind:"svg"|"dxf"|"summary"):void{
+  safe(()=>{
+    const contents=kind==="svg"?sketchSVG(doc):kind==="dxf"?sketchDXF(doc):dimensionSummary(doc);
+    download(new Blob([contents],{type:kind==="svg"?"image/svg+xml":kind==="dxf"?"application/dxf":"application/json"}),
+      filename()+(kind==="summary"?".dimensions.json":".sketch."+kind));
+    status("Authored sketch / dimensions exported · not manufacturing contours");
+  });
+}
+
 const MENU:Record<string,[string,string][]> = {
- file:[["New project","file.new"],["Open project…","file.open"],["Save native project","file.save"],["Export STEP","file.step"]],
+ file:[["New project","file.new"],["Open project…","file.open"],["Save native project","file.save"],["Export STEP","file.step"],["Engineering specimens…","precision.specimen"],["Export sketch SVG","file.svg"],["Export sketch DXF","file.dxf"],["Import DXF sketch…","file.dxf.import"],["Export dimension summary","file.summary"]],
  sketch:[["Select","tool.select"],["Line / polyline","tool.line"],["Rectangle","tool.rectangle"],
    ["Centre rectangle","tool.centerRectangle"],["Circle","tool.circle"],["Regular polygon","tool.polygon"],
-   ["Slot","tool.slot"],["Finish open line","line.finish"],["Close line outline","line.close"],
-   ["Duplicate selected","edit.duplicate"],["Delete selected","edit.delete"],["Exact properties","view.properties"]],
+   ["Slot","tool.slot"],["Circular arc…","precision.arc"],["Tangent arc…","precision.tangent"],["Align / trim / extend line…","precision.line-edit"],["Finish open line","line.finish"],["Close line outline","line.close"],
+   ["Duplicate selected","edit.duplicate"],["Cycle selection at last pointer","edit.cycle"],["Delete selected","edit.delete"],["Exact properties","view.properties"],["Rectangular pattern…","precision.grid"],["Circular placement pattern…","precision.radial"],["Mirror copy…","precision.mirror"],["Offset copy…","precision.offset"]],
  model:[["Extrude / Cut (Auto)","feature.extrude"],["Add extrusion","model.add"],
    ["Subtract extrusion","model.cut"],["Feature history","view.history"],
-   ["Named parameters…","dialog.parameters"]],
+   ["Named parameters…","dialog.parameters"],["First plate with holes…","precision.region"],["Restart CAD kernel","model.kernel.restart"]],
  view:[["Pan","tool.pan"],["Fit Solid View","view.fit"],["Grid and snapping…","dialog.grid"],["Profile list","view.profiles"],
    ["Properties","view.properties"],["History","view.history"],
    ["New floating view","view.float.new"],["Close floating views","view.float.close"],
@@ -1273,8 +1402,14 @@ function command(action:string):void{
     case "feature.extrude":openExtrude();break;
     case "model.add":openExtrude(undefined,"add");break;
     case "model.cut":openExtrude(undefined,"cut");break;
+    case "model.kernel.restart":closeExtrude();kernel.restart();rebuild();break;
     case "edit.delete":safe(removeSelected);break;
     case "edit.duplicate":safe(duplicateSelected);break;
+    case "edit.cycle":{
+      const id=canvas.cycleHit();if(id){closeExtrude();selectedIds=[id];selectedId=id;render();}
+      else status("Point at overlapping sketch geometry first",true);
+      break;
+    }
     case "edit.undo":undoRedo(historyIndex-1);break;
     case "edit.redo":undoRedo(historyIndex+1);break;
     case "line.finish":canvas.finishLine(false);break;
@@ -1287,6 +1422,19 @@ function command(action:string):void{
     case "file.open":input("project-input").click();break;
     case "file.save":saveProject();break;
     case "file.step":void exportStep();break;
+    case "file.svg":exportSketch("svg");break;
+    case "file.dxf":exportSketch("dxf");break;
+    case "file.dxf.import":input("dxf-input").click();break;
+    case "file.summary":exportSketch("summary");break;
+    case "precision.grid":precisionPanel("grid");break;
+    case "precision.radial":precisionPanel("radial");break;
+    case "precision.mirror":precisionPanel("mirror");break;
+    case "precision.offset":precisionPanel("offset");break;
+    case "precision.arc":precisionPanel("arc");break;
+    case "precision.tangent":precisionPanel("tangent");break;
+    case "precision.line-edit":precisionPanel("line-edit");break;
+    case "precision.region":precisionPanel("region");break;
+    case "precision.specimen":precisionPanel("specimen");break;
     case "dialog.shortcuts":showShortcuts();break;
     case "dialog.grid":showGrid();break;
     case "dialog.navigation":showNavigation();break;
@@ -1700,6 +1848,18 @@ input("project-input").onchange=async event=>{
   }
   el.value="";
 };
+input("dxf-input").onchange=async event=>{
+  const el=event.target as HTMLInputElement,file=el.files?.[0],snapshot=doc;
+  el.value="";
+  if(!file)return;
+  try{
+    if(file.size>2_000_000)throw new Error("DXF exceeds 2 MB");
+    const loaded=importSketchDXF(await file.text(),file.name.slice(0,120));
+    if(doc!==snapshot)throw new Error("Document changed while importing");
+    closeExtrude();selectedIds=[];selectedId=null;lastSurfaceZ=null;
+    change(loaded);setTool("select");
+  }catch(error){status(String(error),true);}
+};
 input("settings-input").onchange=async event=>{
   const el=event.target as HTMLInputElement;
   if(el.files?.[0]){
@@ -1737,7 +1897,7 @@ button("settings-import").onclick=()=>input("settings-input").click();
 
 const MODAL_SHORTCUT_BLOCKERS=[
   "shortcuts-dialog","grid-dialog","navigation-dialog",
-  "text-dialog","layout-dialog","parameters-dialog"
+  "text-dialog","layout-dialog","parameters-dialog","precision-dialog"
 ] as const;
 /** Preserve the browser's native editing/keyboard controls without allowing
  * nonmodal inspector focus to disable every CAD shortcut. Browser show()

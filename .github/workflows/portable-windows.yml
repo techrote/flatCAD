@@ -1,0 +1,79 @@
+name: flatCAD portable Windows owner evaluator
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'scripts/portable/**'
+      - 'scripts/package-windows.ps1'
+      - 'e2e/**'
+      - 'playwright.config.ts'
+      - '.github/workflows/portable-windows.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Install and build exact source
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          npx playwright install firefox
+          if ($LASTEXITCODE -ne 0) { throw 'Browser install failed' }
+      - name: Package
+        run: ./scripts/package-windows.ps1
+      - name: Extract, verify manifest and exercise offline payload
+        env:
+          FLATCAD_E2E_BROWSER: firefox
+          FLATCAD_E2E_EXTERNAL_URL: http://127.0.0.1:4173
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-ChildItem portable-output/*.zip | Select-Object -First 1
+          $dest = Join-Path $env:RUNNER_TEMP 'flatCAD extracted evaluator'
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath $dest
+          $source = Get-Content -Raw (Join-Path $dest 'source.json') | ConvertFrom-Json
+          if ($source.source_sha -ne '${{ github.event.pull_request.head.sha }}') { throw 'Source mismatch' }
+          foreach ($row in (Get-Content -Raw (Join-Path $dest 'manifest.json') | ConvertFrom-Json)) {
+            $path = Join-Path $dest $row.path
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $row.sha256) { throw "Hash mismatch: $($row.path)" }
+            if ((Get-Item -LiteralPath $path).Length -ne $row.bytes) { throw "Length mismatch: $($row.path)" }
+          }
+          $node = Join-Path $dest 'runtime/node.exe'
+          $server = Start-Process -FilePath $node -ArgumentList @('serve.mjs','4173') -WorkingDirectory $dest -PassThru -RedirectStandardOutput (Join-Path $dest 'server-out.log') -RedirectStandardError (Join-Path $dest 'server-err.log')
+          try {
+            $ready = $false
+            for ($i=0; $i -lt 60; $i++) {
+              if ($server.HasExited) { throw 'Portable server exited' }
+              try { if ((Invoke-WebRequest -Uri 'http://127.0.0.1:4173/' -TimeoutSec 2).StatusCode -eq 200) { $ready = $true; break } } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ready) { throw 'Portable server not ready' }
+            node node_modules/@playwright/test/cli.js test --grep "production: WASM generates golden plate|precision fabrication"
+            if ($LASTEXITCODE -ne 0) { throw 'Extracted payload acceptance failed' }
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id }
+          }
+      - name: Publish owner evaluator after successful extracted-payload acceptance
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatCAD-owner-win-x64-${{ github.event.pull_request.head.sha }}
+          path: portable-output/
+          if-no-files-found: error
+      - name: Preserve adverse test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-evidence-${{ github.event.pull_request.head.sha }}
+          path: test-results/
+          if-no-files-found: warn

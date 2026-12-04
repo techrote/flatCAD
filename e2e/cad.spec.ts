@@ -72,6 +72,7 @@ test("direct authoring: R → draw → E Auto Add → native JSON",async({page})
   await expect(page.locator("#extrude-flyout")).toBeVisible();
   await expect(page.locator("#extrude-mode option").first()).toHaveText(/Auto.*Add/);
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const data=await saveProject(page);
   expect(data.schemaVersion).toBe(2);
@@ -158,6 +159,7 @@ test("E suggests a through-cut when a new circle lies within an extruded plate",
   await draw(page,[.30,.30],[.70,.70]);
   await page.keyboard.press("e");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const volumeBefore=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
   await page.keyboard.press("c");
@@ -166,6 +168,7 @@ test("E suggests a through-cut when a new circle lies within an extruded plate",
   await expect(page.locator("#extrude-mode option").first()).toHaveText(/Auto.*Cut/);
   await expect(page.locator("#extrude-through")).toBeChecked();
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const volumeAfter=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
   expect(volumeAfter).toBeGreaterThan(0);
@@ -190,6 +193,7 @@ test("L closes a multi-vertex outline by clicking its first vertex, then E extru
   expect(data.profiles[0].points).toHaveLength(4);
   await page.keyboard.press("e");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   data=await saveProject(page);
   expect(data.features).toHaveLength(1);
@@ -215,6 +219,7 @@ test("Ctrl+click adds two holes to selection; E applies two cuts atomically",asy
   // Opening and previewing the untouched built-in demo does not persist a new project.
   expect(await page.evaluate(()=>localStorage.getItem("flatcad.project.v1"))).toBeNull();
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const after=await saveProject(page);
   expect(after.features).toHaveLength(5);
@@ -430,6 +435,7 @@ test("downward first extrusion preserves signed depth and actual Z bounds",async
   await expect(page.locator("#extrude-z")).toHaveValue("8");
   await expect(page.locator("#preview")).toHaveAttribute("data-preview-state","ready",{timeout:120000});
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const bounds=JSON.parse((await page.locator("#status").getAttribute("data-bounds-mm"))!);
   expect(bounds[0][2]).toBeCloseTo(2,5);
@@ -444,6 +450,7 @@ test("negative pocket with face-picked start plane creates precise partial-depth
   await page.keyboard.press("r");await draw(page,[.32,.35],[.68,.65]);
   await page.keyboard.press("e");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const before=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
   await page.keyboard.press("c");await draw(page,[.50,.50],[.54,.50]);
@@ -456,6 +463,7 @@ test("negative pocket with face-picked start plane creates precise partial-depth
   await page.locator("#extrude-depth").fill("-6");
   await expect(page.locator("#extrude-z")).toHaveValue("8");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const after=Number(await page.locator("#status").getAttribute("data-volume-mm3"));
   expect(after).toBeLessThan(before);
@@ -469,6 +477,7 @@ test("Solid hover highlights a face and shows a contextual mouse-target label",a
   await page.goto("/");await newProject(page);
   await page.keyboard.press("r");await draw(page,[.32,.35],[.68,.65]);
   await page.keyboard.press("e");await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const b=(await page.locator("#preview canvas").boundingBox())!;
   await page.mouse.move(b.x+b.width*.5,b.y+b.height*.5);
@@ -484,6 +493,7 @@ test("Remember mouse surfaces defaults ON and prefills Start Z after a committed
   await page.goto("/");await newProject(page);
   await page.keyboard.press("r");await draw(page,[.32,.36],[.68,.65]);
   await page.keyboard.press("e");await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const b=(await page.locator("#preview canvas").boundingBox())!;
   await page.mouse.click(b.x+b.width*.5,b.y+b.height*.5);
@@ -502,6 +512,7 @@ test("Short right click on committed horizontal face exposes latch and safe Dele
   await page.goto("/");await newProject(page);
   await page.keyboard.press("r");await draw(page,[.32,.35],[.68,.65]);
   await page.keyboard.press("e");await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const b=(await page.locator("#preview canvas").boundingBox())!;
   const x=b.x+b.width*.5,y=b.y+b.height*.5;
@@ -523,6 +534,7 @@ test("Cut preview shows translucent red full tool, overshoot and distinct remove
   await page.goto("/");await newProject(page);
   await page.keyboard.press("r");await draw(page,[.32,.35],[.68,.65]);
   await page.keyboard.press("e");await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   await page.keyboard.press("c");await draw(page,[.50,.50],[.54,.50]);
   await page.keyboard.press("e");
@@ -560,6 +572,7 @@ test("visual Solid grid follows negative Z solids below their minimum elevation"
   await page.locator("#extrude-z").fill("-4");
   await page.locator("#extrude-depth").fill("-6");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   const z=Number(await page.locator("#preview").getAttribute("data-grid-z"));
   expect(Number(await page.locator("#preview").getAttribute("data-display-model-min-z")))
@@ -571,6 +584,7 @@ test("the display grid also remains below provisional cutting-tool overshoot",as
   await page.goto("/");await newProject(page);
   await page.keyboard.press("r");await draw(page,[.32,.35],[.68,.65]);
   await page.keyboard.press("e");await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   await page.keyboard.press("c");await draw(page,[.50,.50],[.54,.50]);
   await page.keyboard.press("e");
@@ -704,6 +718,7 @@ test("Solid camera orientation/zoom and old mesh stay stable across preview and 
   await page.locator("#extrude-preview").check();
   await expect(viewport).toHaveAttribute("data-preview-state","ready",{timeout:120000});
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#status")).toContainText("Exact solid generated");
   await expect(viewport).toHaveAttribute("data-build-state","ready");
   const directionAfter=await getVector("data-camera-direction");
@@ -1040,6 +1055,7 @@ test("named formulas in extrusion fields bind signed Z/depth and reject unknown 
   await expect(page.locator("#extrude-flyout")).toBeVisible();
   await page.locator("#extrude-depth").fill("rise+2");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   const data=await saveProject(page);
   const recent=data.features.at(-1);
   expect(recent.depth).toBe(6);

@@ -8,7 +8,9 @@ export type Circle = { id:string; kind:"circle"; x:number; y:number; radius:numb
 export type PolygonProfile = { id:string; kind:"polygon"; x:number; y:number; radius:number; sides:number; rotation:number };
 export type PathProfile = { id:string; kind:"path"; points:Point2[]; closed:boolean };
 export type SlotProfile = { id:string; kind:"slot"; x1:number; y1:number; x2:number; y2:number; radius:number };
-export type Profile = Rectangle | Circle | PolygonProfile | PathProfile | SlotProfile;
+/** Standalone analytic arc: CCW in model XY; never an extrudable closed profile. */
+export type ArcProfile = {id:string;kind:"arc";x:number;y:number;radius:number;start:number;sweep:number};
+export type Profile = Rectangle | Circle | PolygonProfile | PathProfile | SlotProfile | ArcProfile;
 /** z is the start plane in mm; signed depth is the Z displacement to the end plane. */
 export type Feature = { id:string; profileId:string; operation:"add"|"cut"; z:number; depth:number };
 export type CadDocument = { schemaVersion:2; name:string; units:"mm"; profiles:Profile[]; features:Feature[];
@@ -57,6 +59,14 @@ export function validateDocument(input: unknown): CadDocument {
     }
 
     failUnless(input.schemaVersion===2,"older project schemas cannot contain extended geometry");
+    if(p.kind==="arc"){
+      failUnless(coordinate(p.x)&&coordinate(p.y)&&positive(p.radius),"invalid arc coordinates/radius");
+      failUnless(Math.abs(p.x)+p.radius<=LIMIT&&Math.abs(p.y)+p.radius<=LIMIT,"arc outside extent");
+      failUnless(typeof p.start==="number"&&Number.isFinite(p.start)&&p.start>=0&&p.start<360&&
+        typeof p.sweep==="number"&&Number.isFinite(p.sweep)&&p.sweep>1e-8&&p.sweep<360-1e-8,
+        "arc start must be in [0,360) and sweep strictly between zero and 360 degrees");
+      return {id:p.id,kind:"arc",x:p.x,y:p.y,radius:p.radius,start:p.start,sweep:p.sweep};
+    }
     if(p.kind==="polygon"){
       failUnless(coordinate(p.x)&&coordinate(p.y)&&positive(p.radius)&&coordinate(p.rotation),
         "invalid polygon coordinates or radius");
@@ -87,10 +97,10 @@ export function validateDocument(input: unknown): CadDocument {
     }
     throw new Error("Invalid flatCAD document: unsupported profile kind");
   });
-  const profileIds = new Set(profiles.filter(p=>p.kind!=="path"||p.closed).map(p => p.id));
+  const profileIds = new Set(profiles.filter(p=>p.kind!=="arc"&&(p.kind!=="path"||p.closed)).map(p => p.id));
   const featureIds = new Set<string>();
   const features: Feature[] = input.features.map((f: unknown, index: number) => {
-    failUnless(record(f) && identifier(f.id) && !featureIds.has(f.id) && !profileIds.has(f.id), "invalid/duplicate feature ID");
+    failUnless(record(f) && identifier(f.id) && !featureIds.has(f.id) && !ids.has(f.id), "invalid/duplicate feature ID");
     featureIds.add(f.id);
     failUnless(typeof f.profileId === "string" && profileIds.has(f.profileId), "missing referenced profile");
     failUnless(f.operation === "add" || f.operation === "cut", "unsupported feature operation");

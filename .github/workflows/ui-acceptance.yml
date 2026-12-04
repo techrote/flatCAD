@@ -41,6 +41,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -67,9 +69,9 @@ jobs:
           # Headless Firefox on GPU-less Linux may reject all WebGL contexts.
           # Exercise real rendering under Xvfb/Mesa; keep all assertions enabled.
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            xvfb-run -a npm run test:e2e -- --grep "floating|Float|viewport|history Cut|View/Layout/Render|idle Solid|three-column layout|resizing both dividers|frame pacing|direct/offscreen colour parity|floating WebGL background|new CAD line defaults|Render inspector exposes|nonmodal Render inspector|nonmodal Render keyboard focus|selected sketch tools show|Keybinds top menu shows|floating move handle fills|tool glyph moves along|floating Sketch toolbar side-snaps"
+            xvfb-run -a npm run test:e2e -- --grep "floating|Float|viewport|history Cut|View/Layout/Render|idle Solid|three-column layout|resizing both dividers|frame pacing|direct/offscreen colour parity|floating WebGL background|new CAD line defaults|Render inspector exposes|nonmodal Render inspector|nonmodal Render keyboard focus|selected sketch tools show|Keybinds top menu shows|floating move handle fills|tool glyph moves along|floating Sketch toolbar side-snaps|precision fabrication"
           else
-            npm run test:e2e -- --grep "floating|Float|viewport|history Cut|View/Layout/Render|idle Solid|three-column layout|resizing both dividers|frame pacing|direct/offscreen colour parity|floating WebGL background|new CAD line defaults|Render inspector exposes|nonmodal Render inspector|nonmodal Render keyboard focus|selected sketch tools show|Keybinds top menu shows|floating move handle fills|tool glyph moves along|floating Sketch toolbar side-snaps"
+            npm run test:e2e -- --grep "floating|Float|viewport|history Cut|View/Layout/Render|idle Solid|three-column layout|resizing both dividers|frame pacing|direct/offscreen colour parity|floating WebGL background|new CAD line defaults|Render inspector exposes|nonmodal Render inspector|nonmodal Render keyboard focus|selected sketch tools show|Keybinds top menu shows|floating move handle fills|tool glyph moves along|floating Sketch toolbar side-snaps|precision fabrication"
           fi
       - name: Upload screenshots and browser traces
         if: always()
