@@ -1225,7 +1225,7 @@ function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specime
   closeExtrude();
   const snapshot=doc,ids=[...selectedIds];
   const title={grid:"Rectangular pattern",radial:"Circular placement pattern",mirror:"Mirror copy",offset:"Offset copy",region:"First plate with holes",specimen:"Engineering specimens"}[mode];
-  const explanation={grid:"Create independent copies; pitch is in XY millimetres.",radial:"Rotate centre positions around the datum; profile orientations stay unchanged.",mirror:"Reflect a copy across x = datum or y = datum.",offset:"Square-corner rectangle, circle or slot offset; original retained.",region:"Select an outer rectangle and separated internal circles/rectangles. New first solid only; kernel checked before commit.",specimen:"Load an editable example as one undoable change. Current project is replaced only after kernel reference checks."}[mode];
+  const explanation={grid:"Create independent copies; pitch is in XY millimetres.",radial:"Rotate centre positions around the datum; profile orientations stay unchanged.",mirror:"Reflect a copy across x = datum or y = datum.",offset:"Square-corner rectangle, circle or slot offset; original retained.",region:"Select separated or nested circles and rectangles. Even/odd filling; crossing/touching contours refused. New first solid only; kernel checked before commit.",specimen:"Load an editable example as one undoable change. Current project is replaced only after kernel reference checks."}[mode];
   precisionDialog.replaceChildren();
   const head=document.createElement("div");head.className="dialog-head";
   const heading=document.createElement("strong");heading.textContent=title;head.append(heading);

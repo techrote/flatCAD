@@ -28,8 +28,9 @@ GOLD = {
     "recess": (52800-200*P, (-40,-30,0,40,30,12)),
     "vent": (8000-270*P, (-40,-25,0,40,25,2)),
     "spacer": (1946*P, (-15,-15,0,15,15,10)),
+    "region-forest": (2*(309*P+100), (-20,-20,-2,40,20,0)),
 }
-def inspect(path, expected_volume, expected_bounds):
+def inspect(path, expected_volume, expected_bounds, expected_count):
     reader = STEPControl_Reader()
     if reader.ReadFile(str(path)) != IFSelect_RetDone:
         raise ValueError("STEP read failed")
@@ -50,8 +51,8 @@ def inspect(path, expected_volume, expected_bounds):
     bounds = list(box.Get())
     error = abs(volume-expected_volume)
     bounds_error = max(abs(a-b) for a,b in zip(bounds,expected_bounds))
-    passed = valid and count == 1 and math.isfinite(volume) and all(map(math.isfinite,bounds)) and error <= max(1e-5, expected_volume*1e-7) and bounds_error <= 1e-5
-    return dict(valid=valid,solid_count=count,volume=volume,expected_volume=expected_volume,
+    passed = valid and count == expected_count and math.isfinite(volume) and all(map(math.isfinite,bounds)) and error <= max(1e-5, expected_volume*1e-7) and bounds_error <= 1e-5
+    return dict(valid=valid,solid_count=count,expected_solid_count=expected_count,volume=volume,expected_volume=expected_volume,
                 volume_error=error,bounds=bounds,expected_bounds=expected_bounds,bounds_error=bounds_error,
                 file_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),status="PASS" if passed else "FAIL")
 
@@ -64,7 +65,7 @@ def main():
         try:
             if len(files) != 1:
                 raise ValueError(f"Expected one matching STEP; found {len(files)}")
-            row = inspect(files[0],volume,bounds)
+            row = inspect(files[0],volume,bounds,3 if name=="region-forest" else 1)
         except Exception as exc:
             row = {"status":"FAIL","error":str(exc)}
         report["specimens"][name] = row

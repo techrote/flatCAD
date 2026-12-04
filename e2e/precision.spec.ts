@@ -64,3 +64,24 @@ test("precision fabrication pattern, region, undo and SVG download",async({page}
   const pending=page.waitForEvent("download");await menu(page,"file","file.svg");
   const svg=await readFile((await (await pending).path())!,"utf8");expect(svg).toContain('width="102mm"');
 });
+
+test("precision fabrication nested island and disconnected region kernel witness",async({page})=>{
+  await page.goto("/");
+  const doc={schemaVersion:2,name:"Island",units:"mm",profiles:[
+    {id:"outer",kind:"circle",x:0,y:0,radius:20},{id:"hole",kind:"circle",x:0,y:0,radius:10},
+    {id:"island",kind:"circle",x:0,y:0,radius:3},{id:"other",kind:"rectangle",x:30,y:-5,width:10,height:10}
+  ],features:[]};
+  await page.locator("#project-input").setInputFiles({name:"island.flatcad.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))});
+  await expect(page.locator("#profile-count")).toHaveText("4 profiles");
+  await menu(page,"view","view.profiles");
+  const rows=page.locator("#profile-list button");
+  await rows.nth(0).click();for(let i=1;i<4;i++)await rows.nth(i).click({modifiers:["Control"]});
+  await menu(page,"model","precision.region");
+  await page.getByLabel("Depth (mm)",{exact:true}).fill("-2");
+  await page.locator("#precision-apply").click();
+  await expect(page.locator("#precision-dialog")).toBeHidden();
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  expect(Math.abs(Number(await page.locator("#status").getAttribute("data-volume-mm3"))-2*(309*Math.PI+100))).toBeLessThan(.001);
+  const pending=page.waitForEvent("download");await menu(page,"file","file.step");
+  await (await pending).saveAs(test.info().outputPath("step-region-forest.step"));
+});

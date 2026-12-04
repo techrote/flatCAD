@@ -77,3 +77,25 @@ describe("specimens and sketch interchange",()=>{
     expect(JSON.parse(dimensionSummary(base())).units).toBe("mm");
   });
 });
+
+describe("region forest",()=>{
+  it("accepts disjoint circular holes even when their bounding boxes overlap",()=>{
+    const d=validateDocument({schemaVersion:2,name:"diagonal",units:"mm",profiles:[
+      {id:"outer",kind:"rectangle",x:-20,y:-20,width:40,height:40},
+      {id:"a",kind:"circle",x:0,y:0,radius:5},{id:"b",kind:"circle",x:8,y:8,radius:5}
+    ],features:[]});
+    const r=plateRegion(d,["b","outer","a"],0,3,ids());
+    expect(r.volume).toBeCloseTo((1600-50*Math.PI)*3,8);expect(r.solidCount).toBe(1);
+  });
+  it("classifies nested islands and disconnected roots independently of selection order",()=>{
+    const d=validateDocument({schemaVersion:2,name:"forest",units:"mm",profiles:[
+      {id:"outer",kind:"circle",x:0,y:0,radius:20},{id:"hole",kind:"circle",x:0,y:0,radius:10},
+      {id:"island",kind:"circle",x:0,y:0,radius:3},{id:"other",kind:"rectangle",x:30,y:-5,width:10,height:10}
+    ],features:[]});
+    const r=plateRegion(d,["hole","other","outer","island"],0,-2,ids());
+    expect(r.document.features.map(f=>[f.profileId,f.operation])).toEqual([["outer","add"],["hole","cut"],["other","add"],["island","add"]]);
+    expect(r.solidCount).toBe(3);expect(r.volume).toBeCloseTo(2*(309*Math.PI+100),8);
+    expect(r.bounds).toEqual([[-20,-20,-2],[40,20,0]]);
+    expect(plateRegion(d,["outer","island","other","hole"],0,-2,ids()).document).toEqual(r.document);
+  });
+});

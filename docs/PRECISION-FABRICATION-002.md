@@ -18,3 +18,7 @@ Not implemented: general planar arrangement, arbitrary arcs, tangent/parallel co
 ## Independent STEP gate
 
 A dedicated PR workflow checks out the exact head, exports all eight specimens through real Chromium/WASM, then reopens those exact bytes in an independent native OCCT reader (CI-only `cadquery-ocp==7.8.1.1.post1`; no product dependency). `scripts/verify_precision_step.py` independently specifies analytic dimensions, checks B-rep validity, one solid, volume, bounds and SHA-256 per file, and preserves failures in JSON. The gate is not a production manufacturing certification, and its execution status must be read from Actions.
+
+## Region forest extension
+
+Supersedes rectangular-only initial region scope: strict analytic circle/rectangle containment forest, alternating islands and disjoint roots. Crossing/touching boundaries and the 1e-6 mm exclusion band fail closed. These are finite-double predicates, not formal exact arithmetic. A three-solid independent STEP reference has been added; qualification awaits execution.

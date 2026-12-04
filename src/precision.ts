@@ -76,44 +76,61 @@ export function precisionCopies(doc:CadDocument,ids:readonly string[],op:Pattern
   return {document,ids:copies.map(p=>p.id)};
 }
 type Box=[number,number,number,number];
-function simpleBox(p:Profile):Box{
-  if(p.kind==="rectangle")return [p.x,p.y,p.x+p.width,p.y+p.height];
-  if(p.kind==="circle")return [p.x-p.radius,p.y-p.radius,p.x+p.radius,p.y+p.radius];
-  throw new Error("Plate region supports rectangle and circle contours only");
+type Contour=Extract<Profile,{kind:"rectangle"|"circle"}>;
+function box(p:Contour):Box{
+  return p.kind==="rectangle"?[p.x,p.y,p.x+p.width,p.y+p.height]:[p.x-p.radius,p.y-p.radius,p.x+p.radius,p.y+p.radius];
 }
-function area(p:Profile):number{
-  if(p.kind==="rectangle")return p.width*p.height;
-  if(p.kind==="circle")return Math.PI*p.radius*p.radius;
-  throw new Error("Unsupported contour");
+function area(p:Contour):number{return p.kind==="rectangle"?p.width*p.height:Math.PI*p.radius*p.radius;}
+function encloses(a:Contour,b:Contour):boolean{
+  const x=box(a),y=box(b);
+  if(a.kind==="rectangle")return y[0]-x[0]>EPS&&y[1]-x[1]>EPS&&x[2]-y[2]>EPS&&x[3]-y[3]>EPS;
+  if(b.kind==="circle")return a.radius-Math.hypot(a.x-b.x,a.y-b.y)-b.radius>EPS;
+  return [y[0],y[2]].every(px=>[y[1],y[3]].every(py=>a.radius-Math.hypot(px-a.x,py-a.y)>EPS));
 }
-/** Deliberately conservative first-solid region, rectangular outer and
- * disjoint rectangular/circular holes. Refuse touching and ambiguous contours.
- * No sampled hit testing, and no cuts to pre-existing unrelated solids. */
+function separated(a:Contour,b:Contour):boolean{
+  if(a.kind==="circle"&&b.kind==="circle")return Math.hypot(a.x-b.x,a.y-b.y)-a.radius-b.radius>EPS;
+  if(a.kind==="rectangle"&&b.kind==="rectangle"){
+    const x=box(a),y=box(b);
+    return Math.hypot(Math.max(0,x[0]-y[2],y[0]-x[2]),Math.max(0,x[1]-y[3],y[1]-x[3]))>EPS;
+  }
+  const c=(a.kind==="circle"?a:b) as Extract<Contour,{kind:"circle"}>;
+  const r=box((a.kind==="rectangle"?a:b) as Extract<Contour,{kind:"rectangle"}>);
+  return Math.hypot(Math.max(0,r[0]-c.x,c.x-r[2]),Math.max(0,r[1]-c.y,c.y-r[3]))-c.radius>EPS;
+}
+/** First-solid even/odd region forest. Analytic finite-double predicates
+ * with an explicit 1e-6 mm exclusion band; not exact arithmetic certification.
+ * Nested islands and disjoint components require actual kernel preflight. */
 export function plateRegion(doc:CadDocument,ids:readonly string[],z:number,depth:number,
-  allocate:()=>string=()=>newId("region")):{document:CadDocument;volume:number;bounds:[[number,number,number],[number,number,number]]}{
+  allocate:()=>string=()=>newId("region")):{document:CadDocument;volume:number;bounds:[[number,number,number],[number,number,number]];solidCount:number}{
   finite(z,depth);if(Math.abs(depth)<EPS)throw new Error("Region depth is too small");
   if(doc.features.length)throw new Error("Plate region is a first-solid operation; start with an unextruded sketch");
-  const contours=selectedProfiles(doc,ids);
-  if(contours.length<2||contours.length!==new Set(ids).size)throw new Error("Select one outer rectangle and at least one hole");
-  if(contours.length>100)throw new Error("Region supports at most 100 selected contours");
-  const boxes=contours.map(simpleBox);
-  const contains=(a:Box,b:Box)=>b[0]-a[0]>EPS&&b[1]-a[1]>EPS&&a[2]-b[2]>EPS&&a[3]-b[3]>EPS;
-  const candidates=contours.map((p,i)=>({p,i})).filter(({p,i})=>p.kind==="rectangle"&&boxes.every((b,j)=>i===j||contains(boxes[i],b)));
-  if(candidates.length!==1)throw new Error("No unique strictly enclosing rectangle; touching and overlapping contours are not supported");
-  const outer=candidates[0],holes=contours.filter((_,i)=>i!==outer.i);
-  const hb=holes.map(simpleBox);
-  for(let i=0;i<hb.length;i++)for(let j=i+1;j<hb.length;j++){
-    const a=hb[i],b=hb[j];
-    if(!(b[0]-a[2]>EPS||a[0]-b[2]>EPS||b[1]-a[3]>EPS||a[1]-b[3]>EPS))
-      throw new Error("Hole bounding boxes overlap or touch; simplify the selection");
+  const selected=selectedProfiles(doc,ids);
+  if(selected.length<2||selected.length!==new Set(ids).size)throw new Error("Select at least two existing closed contours");
+  if(selected.length>100)throw new Error("Region supports at most 100 selected contours");
+  if(selected.some(p=>p.kind!=="rectangle"&&p.kind!=="circle"))throw new Error("Region supports rectangle and circle contours only");
+  const contours=selected as Contour[];
+  if(contours.some(p=>p.kind==="circle"?p.radius<=EPS:p.width<=EPS||p.height<=EPS))
+    throw new Error("Contour is too small for region classification");
+  for(let i=0;i<contours.length;i++)for(let j=i+1;j<contours.length;j++)
+    if(!encloses(contours[i],contours[j])&&!encloses(contours[j],contours[i])&&!separated(contours[i],contours[j]))
+      throw new Error("Contours cross, touch or are too close; region is ambiguous");
+  const ordered=[...contours].sort((a,b)=>area(b)-area(a)||(a.id<b.id?-1:a.id>b.id?1:0));
+  const levels=new Map<string,number>(),roots:Contour[]=[],features:CadDocument["features"]=[];
+  let volume=0,solidCount=0;
+  for(let i=0;i<ordered.length;i++){
+    const q=ordered[i],parent=ordered.slice(0,i).reverse().find(r=>encloses(r,q));
+    const level=parent?levels.get(parent.id)!+1:0;levels.set(q.id,level);
+    if(!parent)roots.push(q);
+    const add=level%2===0;if(add)solidCount++;
+    volume+=(add?1:-1)*area(q)*Math.abs(depth);
+    features.push({id:allocate(),profileId:q.id,operation:add?"add":"cut",z,depth});
   }
-  const ordered=[outer.p,...holes];
-  const document=validateDocument({...doc,features:ordered.map((p,i)=>({
-    id:allocate(),profileId:p.id,operation:i===0?"add":"cut",z,depth
-  }))});
-  const b=boxes[outer.i],lo=Math.min(z,z+depth),hi=Math.max(z,z+depth);
-  return {document,volume:(area(outer.p)-holes.reduce((n,p)=>n+area(p),0))*Math.abs(depth),
-    bounds:[[b[0],b[1],lo],[b[2],b[3],hi]]};
+  if(!Number.isFinite(volume)||volume<=0)throw new Error("Invalid region reference volume");
+  const boxes=roots.map(box);
+  return {document:validateDocument({...doc,features}),volume,solidCount,bounds:[
+    [Math.min(...boxes.map(b=>b[0])),Math.min(...boxes.map(b=>b[1])),Math.min(z,z+depth)],
+    [Math.max(...boxes.map(b=>b[2])),Math.max(...boxes.map(b=>b[3])),Math.max(z,z+depth)]
+  ]};
 }
 export function checkReference(stats:{volumeMm3:number;boundsMm:number[][]}|null,volume:number,bounds:number[][]):void{
   if(!stats||!Number.isFinite(stats.volumeMm3)||Math.abs(stats.volumeMm3-volume)>Math.max(1e-6,Math.abs(volume)*1e-7)||
