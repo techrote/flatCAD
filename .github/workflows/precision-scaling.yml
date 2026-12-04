@@ -1,0 +1,38 @@
+name: Precision fabrication scaling
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'e2e/precision-scaling.spec.ts'
+      - '.github/workflows/precision-scaling.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  scaling:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - name: Run bounded feature-scaling and recovery campaign
+        env:
+          FLATCAD_PRECISION_PERF: '1'
+          FLATCAD_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npx playwright test e2e/precision-scaling.spec.ts
+      - name: Retain scaling evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: precision-scaling-${{ github.event.pull_request.head.sha }}
+          path: test-results/
+          if-no-files-found: warn

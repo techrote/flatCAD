@@ -2,6 +2,7 @@ import { newId, type CadDocument, type Point2, type Profile } from "./model";
 import { centre, distance, handles, hit, isClosed, isSimplePolygon, moveHandle, outline, snapPoints, translate } from "./geometry";
 import type { Preferences } from "./preferences";
 import { draftProfile, type DrawTool } from "./draw-primitives";
+import {IntersectionIndex} from "./intersection-snap";
 import {SKETCH_TOOL_GLYPHS,toolBadgePosition,cursorOrbitPush,
   cursorOrbitSettle,INITIAL_ORBIT,type CursorOrbit} from "./tool-cursor";
 
@@ -48,6 +49,8 @@ export class SketchCanvas {
   private linePoints:Point2[]=[];
   private lineCursor:Point2|null=null;
   private highlightedSnap:Point2|null=null;
+  private intersectionIndex:IntersectionIndex|null=null;
+  private regionPreviewIds:string[]=[];
   private extrude:{id:string,depth:number}|null=null;
   private slotRadius=3;
   private lastPointer:Point2|null=null;
@@ -97,7 +100,16 @@ export class SketchCanvas {
     canvas.addEventListener("wheel",e=>this.wheel(e),{passive:false});
     canvas.addEventListener("contextmenu",e=>e.preventDefault());
   }
-  setDocument(doc:CadDocument):void {this.doc=doc;this.draw();}
+  setDocument(doc:CadDocument):void {
+    if(this.doc!==doc){this.intersectionIndex=null;this.regionPreviewIds=[];}
+    this.doc=doc;this.draw();
+  }
+  setRegionPreview(ids:readonly string[]):void{this.regionPreviewIds=[...ids];this.draw();}
+  cycleHit():string|null{
+    const screen=this.lastPointer??this.getSelectedPoint();if(!screen)return null;
+    const p=this.world(screen),hits=this.doc.profiles.filter(q=>hit(q,p,7/this.zoom)).reverse().map(q=>q.id);
+    return hits.length?hits[(hits.indexOf(this.selected??"")+1)%hits.length]:null;
+  }
   setPreferences(prefs:Preferences):void {this.prefs=prefs;this.draw();}
   setSelected(id:string|null, ids:readonly string[] = id?[id]:[]):void {
     this.selected=id;
@@ -263,6 +275,9 @@ export class SketchCanvas {
           if(d<minimum){minimum=d;target=point;}
         }
       }
+      this.intersectionIndex??=new IntersectionIndex(this.doc.profiles);
+      const crossing=this.intersectionIndex.nearest(raw,minimum,typeof excludeId==="string"?[excludeId]:excludeId??[]);
+      if(crossing)target=crossing;
       if(target){this.highlightedSnap=target;return {...target};}
     }
     let best=raw,nearest=Infinity;
@@ -499,7 +514,7 @@ export class SketchCanvas {
     ctx.strokeStyle=draft?"#e1ad67":selected?"#eeb76c":hovered?"#b7dcff":"#6caaf1";
     ctx.lineWidth=selected?2.3:1.6;
     ctx.setLineDash(draft?[5,4]:p.kind==="path"&&!p.closed?[8,4]:[]);
-    if(isClosed(p))ctx.fill();
+    if(isClosed(p)&&!this.regionPreviewIds.includes(p.id))ctx.fill();
     ctx.stroke();ctx.setLineDash([]);
     if(selected&&!draft&&this.selectedIds.length===1){
       for(const h of handles(p)){
@@ -580,6 +595,7 @@ export class SketchCanvas {
     return weight+" "+sizePx+"px "+fontFamily;
   }
   draw():void {
+    const drawStarted=performance.now();
     this.canvas.dataset.sketchTextFont=this.sketchFont();
     this.canvas.dataset.viewPanX=String(this.panX);
     this.canvas.dataset.viewPanY=String(this.panY);
@@ -587,6 +603,20 @@ export class SketchCanvas {
     ctx.clearRect(0,0,this.width,this.height);
     ctx.fillStyle="#0b1422";ctx.fillRect(0,0,this.width,this.height);
     this.drawGrid();
+    if(this.regionPreviewIds.length){
+      ctx.beginPath();
+      for(const p of this.doc.profiles.filter(p=>this.regionPreviewIds.includes(p.id))){
+        if(p.kind==="rectangle"){
+          const top=this.toScreen({x:p.x,y:p.y+p.height});
+          ctx.rect(top.x,top.y,p.width*this.zoom,p.height*this.zoom);
+        }else if(p.kind==="circle"){
+          const q=this.toScreen(p);ctx.moveTo(q.x+p.radius*this.zoom,q.y);
+          ctx.arc(q.x,q.y,p.radius*this.zoom,0,Math.PI*2);ctx.closePath();
+        }
+      }
+      ctx.fillStyle="#5bc7ad55";ctx.fill("evenodd");
+    }
+    this.canvas.dataset.regionPreview=String(this.regionPreviewIds.length);
     const preview=this.gesture?.kind==="move"||this.gesture?.kind==="handle"?this.gesture.preview:null;
     const group=this.gesture?.kind==="groupMove"?new Map(this.gesture.previews.map(p=>[p.id,p])):null;
     for(const p of this.doc.profiles){
@@ -604,6 +634,7 @@ export class SketchCanvas {
     }
     ctx.textAlign="left";ctx.fillStyle="#7490a9";ctx.font=this.sketchFont();
     ctx.fillText("XY · "+fmt(this.zoom)+" px/mm",12,this.height-14);
+    this.canvas.dataset.drawMs=String(performance.now()-drawStarted);
   }
 }
 function fmt(n:number):string{return Number.isFinite(n)?Number(n.toFixed(2)).toString():"—";}

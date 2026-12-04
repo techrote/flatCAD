@@ -46,3 +46,11 @@ Existing schema-v1/v2 projects retain their format and meaning. A v2-compatible 
 ## In-worker geometric B-rep checks
 
 The pinned replicad v1.1.0 declarations at upstream tag `v1.1.0` expose `BRepCheck_Analyzer` (including exact curve checking) and `TopExp_Explorer`. The worker now rejects null/invalid/non-positive-volume/non-solid output before mesh publication or STEP export, counts actual solid topology, and requires analytic region/specimen solid-count agreement before commit. This is a native CAD-kernel validity check, not a formal proof or manufacturing certification. The new zero-volume-cut browser witness requires no mutation of native document or committed volume on refusal.
+
+## Precision UX and scaling
+
+Intersection snap uses finite analytic segment/circle/arc and slot-boundary intersections. An immutable document-keyed index excludes moving profiles; it refuses intersection work above 16,000 primitives or 96 local candidates and keeps the existing endpoint/grid fallback. Sketch → Cycle selection at last pointer selects through overlapping profiles without altering the document. A validated region command highlights its even/odd area in the Sketch view before committing. A dedicated bounded Chromium scaling campaign records actual 10, 100, 500 and repeated 10 feature replay, analytic volume agreement, worker phase timings, round trip and sketch draw time; adverse results are retained.
+
+### First part, from empty
+
+File → New project; draw a rectangle and edit exact width 100, height 60. Draw a circle within it, radius 5, and use a rectangular pattern to create a second hole. Select the outer rectangle plus both circles; Model → First plate with holes; set Start Z 0 and Depth 8. The highlighted region and analytic reference are checked against the worker before committing. Save the native project and export STEP. Open the STEP in an independently qualified reader before relying on dimensions; no fabrication or safety qualification is implied.

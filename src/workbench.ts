@@ -1241,6 +1241,7 @@ const precisionDialog=document.createElement("dialog");
 precisionDialog.id="precision-dialog";precisionDialog.className="settings-dialog";
 precisionDialog.setAttribute("aria-label","Precision fabrication");
 document.body.append(precisionDialog);
+precisionDialog.addEventListener("close",()=>{if(!precisionDialog.open)canvas.setRegionPreview([]);});
 function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specimen"|"arc"|"tangent"|"line-edit"):void{
   closeExtrude();
   const snapshot=doc,ids=[...selectedIds];
@@ -1275,7 +1276,13 @@ function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specime
       choices.add(new Option(label,value));
     form.append(choices,endpoint);
   }
-  if(mode==="region"){field("Start Z (mm)",0);field("Depth (mm)",5);}
+  if(mode==="region"){
+    field("Start Z (mm)",0);field("Depth (mm)",5);
+    try{const preview=plateRegion(snapshot,ids,0,1);canvas.setRegionPreview(ids);
+      info.textContent="Selected even/odd region · "+preview.solidCount+" solid component(s) · "+preview.volume.toFixed(3)+" mm²";
+    }catch(error){canvas.setRegionPreview([]);info.textContent=String(error);}
+    form.append(info);
+  }
   if(mode==="specimen"){
     for(const s of specimens)choices.add(new Option(s.name,s.id));
     const describe=()=>{const s=specimens.find(v=>v.id===choices.value);info.textContent=s?s.description+" · reference volume "+s.volume.toFixed(3)+" mm³":"";};
@@ -1337,7 +1344,7 @@ const MENU:Record<string,[string,string][]> = {
  sketch:[["Select","tool.select"],["Line / polyline","tool.line"],["Rectangle","tool.rectangle"],
    ["Centre rectangle","tool.centerRectangle"],["Circle","tool.circle"],["Regular polygon","tool.polygon"],
    ["Slot","tool.slot"],["Circular arc…","precision.arc"],["Tangent arc…","precision.tangent"],["Align / trim / extend line…","precision.line-edit"],["Finish open line","line.finish"],["Close line outline","line.close"],
-   ["Duplicate selected","edit.duplicate"],["Delete selected","edit.delete"],["Exact properties","view.properties"],["Rectangular pattern…","precision.grid"],["Circular placement pattern…","precision.radial"],["Mirror copy…","precision.mirror"],["Offset copy…","precision.offset"]],
+   ["Duplicate selected","edit.duplicate"],["Cycle selection at last pointer","edit.cycle"],["Delete selected","edit.delete"],["Exact properties","view.properties"],["Rectangular pattern…","precision.grid"],["Circular placement pattern…","precision.radial"],["Mirror copy…","precision.mirror"],["Offset copy…","precision.offset"]],
  model:[["Extrude / Cut (Auto)","feature.extrude"],["Add extrusion","model.add"],
    ["Subtract extrusion","model.cut"],["Feature history","view.history"],
    ["Named parameters…","dialog.parameters"],["First plate with holes…","precision.region"],["Restart CAD kernel","model.kernel.restart"]],
@@ -1398,6 +1405,11 @@ function command(action:string):void{
     case "model.kernel.restart":closeExtrude();kernel.restart();rebuild();break;
     case "edit.delete":safe(removeSelected);break;
     case "edit.duplicate":safe(duplicateSelected);break;
+    case "edit.cycle":{
+      const id=canvas.cycleHit();if(id){closeExtrude();selectedIds=[id];selectedId=id;render();}
+      else status("Point at overlapping sketch geometry first",true);
+      break;
+    }
     case "edit.undo":undoRedo(historyIndex-1);break;
     case "edit.redo":undoRedo(historyIndex+1);break;
     case "line.finish":canvas.finishLine(false);break;

@@ -59,6 +59,7 @@ test("precision fabrication pattern, region, undo and SVG download",async({page}
   await page.locator("#profile-list button").filter({hasText:"hole"}).click({modifiers:["Control"]});
   await page.locator("#profile-list button").filter({hasText:"precision_"}).click({modifiers:["Control"]});
   await menu(page,"model","precision.region");
+  await expect(page.locator("#sketch")).toHaveAttribute("data-region-preview","3");
   await page.getByLabel("Depth (mm)",{exact:true}).fill("-8");
   await page.locator("#precision-apply").click();
   await expect(page.locator("#precision-dialog")).toBeHidden();
@@ -175,4 +176,21 @@ test("precision fabrication invalid zero-volume cut never commits",async({page})
   expect(await project(page)).toEqual(before);
   expect(Number(await page.locator("#status").getAttribute("data-volume-mm3"))).toBeCloseTo(initial,6);
   await page.locator("#cancel-extrude").click();
+});
+
+test("precision fabrication selection cycling uses overlapping canvas geometry",async({page})=>{
+  await page.goto("/");
+  const doc={schemaVersion:2,name:"Overlap",units:"mm",profiles:[
+    {id:"outer",kind:"rectangle",x:-30,y:-30,width:60,height:60},
+    {id:"inner",kind:"circle",x:0,y:0,radius:10}
+  ],features:[]};
+  await page.locator("#project-input").setInputFiles({name:"overlap.flatcad.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))});
+  await expect(page.locator("#profile-count")).toHaveText("2 profiles");
+  const bounds=(await page.locator("#sketch").boundingBox())!;
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  await page.mouse.click(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  await expect(page.locator("#selection-name")).toHaveText("circle");
+  await menu(page,"sketch","edit.cycle");
+  await expect(page.locator("#selection-name")).toHaveText("rectangle");
+  expect(await project(page)).toEqual(doc);
 });
