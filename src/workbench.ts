@@ -8,6 +8,7 @@ import {
 import { isClosed, translate } from "./geometry";
 import {precisionCopies,plateRegion,checkReference,type Pattern} from "./precision";
 import {engineeringSpecimens} from "./specimens";
+import {importSketchDXF} from "./dxf-import";
 import {sketchSVG,sketchDXF,dimensionSummary} from "./sketch-interchange";
 import { nextSelection, selectedProfiles, suggestGroupOperation, documentWithExtrusions, documentWithMovedProfiles } from "./selection";
 import { placeExtrudeMenu } from "./extrude-placement";
@@ -61,6 +62,7 @@ root.innerHTML=[
   '    <button id="quick-extrude" class="button primary" title="Extrude or cut selected profile (E)">Extrude <kbd>E</kbd></button>',
   '    <input type="file" id="project-input" accept=".json,.flatcad.json,application/json" hidden>',
   '    <input type="file" id="settings-input" accept=".json,application/json" hidden>',
+  '    <input type="file" id="dxf-input" accept=".dxf" hidden>',
   '  </header>',
   '  <main id="workbench-layout" class="workspace workbench-layout">',
   '    <section class="panel sketch-section workbench-sketch">',
@@ -1195,7 +1197,7 @@ function saveProject():void{
 }
 function newProject():void {
   lastSurfaceZ=null;
-  selectedId=null;closeExtrude();
+  selectedIds=[];selectedId=null;closeExtrude();
   change({schemaVersion:2,name:"Untitled part",units:"mm",profiles:[],features:[]});
   setTool("select");
 }
@@ -1203,7 +1205,7 @@ async function openProject(file:File):Promise<void>{
   if(file.size>2_000_000)throw new Error("Project exceeds 2 MB");
   const loaded=validateDocument(JSON.parse(await file.text()));
   historyPanel.clearSelection();
-  doc=loaded;history=[doc];historyIndex=0;selectedId=null;lastSurfaceZ=null;
+  doc=loaded;history=[doc];historyIndex=0;selectedIds=[];selectedId=null;lastSurfaceZ=null;
   persistDocument();closeExtrude();render();rebuild();
   status("Project loaded · "+doc.profiles.length+" profiles");
 }
@@ -1296,7 +1298,7 @@ function exportSketch(kind:"svg"|"dxf"|"summary"):void{
 }
 
 const MENU:Record<string,[string,string][]> = {
- file:[["New project","file.new"],["Open project…","file.open"],["Save native project","file.save"],["Export STEP","file.step"],["Engineering specimens…","precision.specimen"],["Export sketch SVG","file.svg"],["Export sketch DXF","file.dxf"],["Export dimension summary","file.summary"]],
+ file:[["New project","file.new"],["Open project…","file.open"],["Save native project","file.save"],["Export STEP","file.step"],["Engineering specimens…","precision.specimen"],["Export sketch SVG","file.svg"],["Export sketch DXF","file.dxf"],["Import DXF sketch…","file.dxf.import"],["Export dimension summary","file.summary"]],
  sketch:[["Select","tool.select"],["Line / polyline","tool.line"],["Rectangle","tool.rectangle"],
    ["Centre rectangle","tool.centerRectangle"],["Circle","tool.circle"],["Regular polygon","tool.polygon"],
    ["Slot","tool.slot"],["Finish open line","line.finish"],["Close line outline","line.close"],
@@ -1374,6 +1376,7 @@ function command(action:string):void{
     case "file.step":void exportStep();break;
     case "file.svg":exportSketch("svg");break;
     case "file.dxf":exportSketch("dxf");break;
+    case "file.dxf.import":input("dxf-input").click();break;
     case "file.summary":exportSketch("summary");break;
     case "precision.grid":precisionPanel("grid");break;
     case "precision.radial":precisionPanel("radial");break;
@@ -1793,6 +1796,18 @@ input("project-input").onchange=async event=>{
     catch(error){status("Project import rejected: "+String(error),true);}
   }
   el.value="";
+};
+input("dxf-input").onchange=async event=>{
+  const el=event.target as HTMLInputElement,file=el.files?.[0],snapshot=doc;
+  el.value="";
+  if(!file)return;
+  try{
+    if(file.size>2_000_000)throw new Error("DXF exceeds 2 MB");
+    const loaded=importSketchDXF(await file.text(),file.name.slice(0,120));
+    if(doc!==snapshot)throw new Error("Document changed while importing");
+    closeExtrude();selectedIds=[];selectedId=null;lastSurfaceZ=null;
+    change(loaded);setTool("select");
+  }catch(error){status(String(error),true);}
 };
 input("settings-input").onchange=async event=>{
   const el=event.target as HTMLInputElement;

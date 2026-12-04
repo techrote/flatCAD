@@ -43,17 +43,18 @@ export function sketchDXF(source:CadDocument):string{
   if(!doc.profiles.length)throw new Error("Draw at least one profile");
   // R2000 ASCII subset with explicit millimetres; no bulge approximation.
   const rows:(string|number)[]=[0,"SECTION",2,"HEADER",9,"$ACADVER",1,"AC1015",9,"$INSUNITS",70,4,0,"ENDSEC",0,"SECTION",2,"ENTITIES"];
-  const line=(a:Point2,b:Point2)=>rows.push(0,"LINE",8,"0",10,a.x,20,a.y,30,0,11,b.x,21,b.y,31,0);
+  const line=(a:Point2,b:Point2)=>rows.push(0,"LINE",100,"AcDbEntity",8,"0",100,"AcDbLine",10,a.x,20,a.y,30,0,11,b.x,21,b.y,31,0);
   const norm=(a:number)=>(a%360+360)%360;
-  const arc=(x:number,y:number,r:number,start:number,end:number)=>rows.push(0,"ARC",8,"0",10,x,20,y,30,0,40,r,50,norm(start),51,norm(end));
+  const arc=(x:number,y:number,r:number,start:number,end:number)=>rows.push(0,"ARC",100,"AcDbEntity",8,"0",100,"AcDbCircle",10,x,20,y,30,0,40,r,100,"AcDbArc",50,norm(start),51,norm(end));
   for(const p of doc.profiles){
-    if(p.kind==="circle")rows.push(0,"CIRCLE",8,"0",10,p.x,20,p.y,30,0,40,p.radius);
+    if(p.kind==="circle")rows.push(0,"CIRCLE",100,"AcDbEntity",8,"0",100,"AcDbCircle",10,p.x,20,p.y,30,0,40,p.radius);
     else if(p.kind==="slot"){
       const {a,b,c,d,angle}=slotGeometry(p);
       line(a,b);line(c,d);arc(p.x2,p.y2,p.radius,angle-90,angle+90);arc(p.x1,p.y1,p.radius,angle+90,angle+270);
     }else{
-      const pts=linePoints(p),n=p.kind==="path"&&!p.closed?pts.length-1:pts.length;
-      for(let i=0;i<n;i++)line(pts[i],pts[(i+1)%pts.length]);
+      const pts=linePoints(p),closed=p.kind!=="path"||p.closed;
+      rows.push(0,"LWPOLYLINE",100,"AcDbEntity",8,"0",100,"AcDbPolyline",90,pts.length,70,closed?1:0);
+      for(const q of pts)rows.push(10,q.x,20,q.y);
     }
   }
   rows.push(0,"ENDSEC",0,"EOF");

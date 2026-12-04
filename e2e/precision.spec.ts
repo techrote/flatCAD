@@ -85,3 +85,27 @@ test("precision fabrication nested island and disconnected region kernel witness
   const pending=page.waitForEvent("download");await menu(page,"file","file.step");
   await (await pending).saveAs(test.info().outputPath("step-region-forest.step"));
 });
+
+test("precision fabrication DXF import/export, invalid refusal and keyboard authoring",async({page})=>{
+  await page.goto("/");
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  const dxf="0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nCIRCLE\n10\n0\n20\n0\n40\n10\n0\nENDSEC\n0\nEOF\n";
+  const upload=async(data:string)=>page.locator("#dxf-input").setInputFiles({name:"circle.dxf",mimeType:"application/dxf",buffer:Buffer.from(data)});
+  await upload(dxf);await expect(page.locator("#profile-count")).toHaveText("1 profiles");
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  const loaded=await project(page);expect(loaded.profiles[0]).toMatchObject({kind:"circle",radius:10,x:0,y:0});
+  await upload(dxf.replace("70\n4","70\n1"));
+  await expect(page.locator("#status")).toContainText("explicit $INSUNITS=4");
+  expect(await project(page)).toEqual(loaded);
+  await menu(page,"view","view.profiles");
+  await page.locator("#profile-list button").click();
+  await page.keyboard.press("e");
+  await expect(page.locator("#extrude-flyout")).toBeVisible();
+  await page.locator("#extrude-z").fill("0");await page.locator("#extrude-depth").fill("8");
+  await page.locator("#apply-extrude").click();
+  await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
+  expect(Math.abs(Number(await page.locator("#status").getAttribute("data-volume-mm3"))-800*Math.PI)).toBeLessThan(.001);
+  const pending=page.waitForEvent("download");await menu(page,"file","file.dxf");
+  const download=await pending;await download.saveAs(test.info().outputPath("sketch-circle.dxf"));
+  expect((await readFile((await download.path())!,"utf8"))).toContain("\nCIRCLE\n");
+});

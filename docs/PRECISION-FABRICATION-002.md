@@ -22,3 +22,7 @@ A dedicated PR workflow checks out the exact head, exports all eight specimens t
 ## Region forest extension
 
 Supersedes rectangular-only initial region scope: strict analytic circle/rectangle containment forest, alternating islands and disjoint roots. Crossing/touching boundaries and the 1e-6 mm exclusion band fail closed. These are finite-double predicates, not formal exact arithmetic. A three-solid independent STEP reference has been added; qualification awaits execution.
+
+## DXF extension
+
+Export uses LWPOLYLINE for closed/open straight profiles, native CIRCLE and analytic LINE/ARC for slots. Import accepts explicit-mm ASCII LINE, CIRCLE and straight LWPOLYLINE only (exact axis-aligned rectangular loops regain rectangle parameters), rejecting unsupported ARC including exported slots, nonplanar coordinates, widths, bulges, implicit units and incomplete input. Import replaces the sketch as one undoable edit. Independent reader compatibility still requires execution. These provisions supersede the initial import limitation.

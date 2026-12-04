@@ -72,7 +72,8 @@ describe("specimens and sketch interchange",()=>{
     expect(dxf).toContain("$INSUNITS\n70\n4");
     expect(dxf.match(/\nCIRCLE\n/g)).toHaveLength(1);
     expect(dxf.match(/\nARC\n/g)).toHaveLength(2);
-    expect(dxf.match(/\nLINE\n/g)).toHaveLength(6);
+    expect(dxf.match(/\nLINE\n/g)).toHaveLength(2);
+    expect(dxf.match(/\nLWPOLYLINE\n/g)).toHaveLength(1);
     expect(dxf).toContain("50\n270\n51\n90");
     expect(JSON.parse(dimensionSummary(base())).units).toBe("mm");
   });
