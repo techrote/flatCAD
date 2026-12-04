@@ -26,3 +26,7 @@ Supersedes rectangular-only initial region scope: strict analytic circle/rectang
 ## DXF extension
 
 Export uses LWPOLYLINE for closed/open straight profiles, native CIRCLE and analytic LINE/ARC for slots. Import accepts explicit-mm ASCII LINE, CIRCLE and straight LWPOLYLINE only (exact axis-aligned rectangular loops regain rectangle parameters), rejecting unsupported ARC including exported slots, nonplanar coordinates, widths, bulges, implicit units and incomplete input. Import replaces the sketch as one undoable edit. Independent reader compatibility still requires execution. These provisions supersede the initial import limitation.
+
+## Portable evaluator
+
+A Windows x64 qualification workflow checks out the PR head, builds the local static bundle, packages a pinned Node 22.16.0 runtime and loopback-only dependency-free server, verifies extracted payload hashes and source SHA, then runs the real Firefox golden and precision campaigns against the extracted directory. A package is uploaded only if extraction and browser acceptance succeed. It is an internal owner evaluator; dependency licensing/source compliance and release authorization remain separate. No system install, firewall changes, or external application requests are intended.
