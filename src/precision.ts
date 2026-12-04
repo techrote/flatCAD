@@ -1,6 +1,6 @@
 /** Explicit 2.5D sketch operations; no sampled outlines as solid authority. */
 import {validateDocument,newId,type CadDocument,type Profile,type Point2} from "./model";
-import {centre,translate} from "./geometry";
+import {centre,translate,normalizeAngle} from "./geometry";
 import {selectedProfiles} from "./selection";
 export type Pattern = {kind:"grid";columns:number;rows:number;dx:number;dy:number} |
   {kind:"radial";count:number;cx:number;cy:number} |
@@ -20,6 +20,7 @@ export function mirrorProfile(p:Profile,axis:"x"|"y",at:number):Profile{
   switch(p.kind){
     case "rectangle":return {...p,...point(p.x+(axis==="x"?p.width:0),p.y+(axis==="y"?p.height:0))};
     case "circle":return {...p,...point(p.x,p.y)};
+    case "arc":return {...p,...point(p.x,p.y),start:normalizeAngle((axis==="x"?180:0)-p.start-p.sweep)};
     case "polygon":return {...p,...point(p.x,p.y),rotation:axis==="x"?180-p.rotation:-p.rotation};
     case "slot":{const a=point(p.x1,p.y1),b=point(p.x2,p.y2);return {...p,x1:a.x,y1:a.y,x2:b.x,y2:b.y};}
     case "path":return {...p,points:p.points.map(q=>point(q.x,q.y))};
@@ -30,8 +31,8 @@ export function offsetProfile(p:Profile,d:number):Profile{
   if(Math.abs(d)<EPS)throw new Error("Offset must be nonzero");
   switch(p.kind){
     case "rectangle":return {...p,x:p.x-d,y:p.y-d,width:p.width+2*d,height:p.height+2*d};
-    case "circle":case "slot":return {...p,radius:p.radius+d};
-    default:throw new Error("Offset supports rectangles (square corners), circles and slots only");
+    case "circle":case "slot":case "arc":return {...p,radius:p.radius+d};
+    default:throw new Error("Offset supports rectangles (square corners), circles, slots and arcs only");
   }
 }
 /** Copies are independent sketches, not live constraints or cloned solid features. */

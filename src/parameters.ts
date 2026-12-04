@@ -134,7 +134,7 @@ export function numericExpression(expression:string,definitions:readonly NamedPa
 const PROFILE_FIELDS:Record<Profile["kind"],readonly string[]>={
   rectangle:["x","y","width","height"],circle:["x","y","radius"],
   polygon:["x","y","radius","rotation","sides"],
-  slot:["x1","y1","x2","y2","radius"],path:[]
+  slot:["x1","y1","x2","y2","radius"],path:[],arc:["x","y","radius","start","sweep"]
 };
 export function fieldValue(doc:CadDocument,target:string):number|null{
   const [kind,id,field,...extra]=target.split(":");

@@ -41,6 +41,7 @@ function makeTool(profile: Profile, feature: Feature): Shape3D {
       ...planeConfig, origin: [profile.x, profile.y, originZ]
     }).extrude(height);
   }
+  if (profile.kind === "arc") throw new Error("Standalone arcs cannot be extruded");
   if (profile.kind === "path" && !profile.closed) {
     throw new Error("Open lines cannot be extruded: close the path first");
   }

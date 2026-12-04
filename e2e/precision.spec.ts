@@ -127,3 +127,32 @@ test("precision fabrication worker restart and timed source replay",async({page}
     expect(Number.isFinite(timing[key])&&timing[key]>=0).toBe(true);
   await test.info().attach("kernel-timing",{body:JSON.stringify(timing,null,2),contentType:"application/json"});
 });
+
+test("precision fabrication analytic tangent arc, line alignment and native arc reopen",async({page})=>{
+  await page.goto("/");
+  const doc={schemaVersion:2,name:"Draft lines",units:"mm",profiles:[
+    {id:"reference",kind:"path",closed:false,points:[{x:10,y:-5},{x:10,y:5}]},
+    {id:"target",kind:"path",closed:false,points:[{x:0,y:0},{x:5,y:0}]}
+  ],features:[]};
+  await page.locator("#project-input").setInputFiles({name:"lines.flatcad.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(doc))});
+  await expect(page.locator("#profile-count")).toHaveText("2 profiles");
+  await menu(page,"view","view.profiles");
+  const rows=page.locator("#profile-list button");
+  await rows.nth(0).click();await rows.nth(1).click({modifiers:["Control"]});
+  await menu(page,"sketch","precision.line-edit");
+  await page.getByLabel("Line operation").selectOption("trim-extend");
+  await page.locator("#precision-apply").click();
+  await expect(page.locator("#precision-dialog")).toBeHidden();
+  expect((await project(page)).profiles[1].points[1]).toEqual({x:10,y:0});
+  // Select only the target line by clearing the reference using Ctrl.
+  await rows.nth(0).click({modifiers:["Control"]});
+  await menu(page,"sketch","precision.tangent");
+  await page.getByLabel("Radius (mm)").fill("3");await page.getByLabel("Signed turn (°)").fill("90");
+  await page.locator("#precision-apply").click();
+  await expect(page.locator("#profile-count")).toHaveText("3 profiles");
+  const saved=await project(page);
+  expect(saved.profiles[2]).toMatchObject({kind:"arc",x:10,y:3,radius:3,start:270,sweep:90});
+  await page.keyboard.press("e");await expect(page.locator("#status")).toContainText("Only closed");
+  expect((await project(page)).features).toHaveLength(0);
+  await page.reload();await expect(page.locator("#profile-count")).toHaveText("3 profiles");expect(await project(page)).toEqual(saved);
+});

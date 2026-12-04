@@ -2,7 +2,7 @@ import type { CadDocument, Feature, Profile } from "./model";
 
 const KIND_NAMES:Record<Profile["kind"],string>={
   rectangle:"Rectangle",circle:"Circle",polygon:"Polygon",
-  path:"Polyline",slot:"Slot",
+  path:"Polyline",slot:"Slot",arc:"Arc",
 };
 /** Human-readable, deterministic names from the operation and its sketch. */
 export function featureLabel(doc:CadDocument,feature:Feature):string{

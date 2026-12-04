@@ -1,5 +1,6 @@
 /** Bounded ASCII DXF sketch import. Strict planar, explicit mm, no silent omissions. */
 import {validateDocument,newId,type CadDocument,type Point2,type Profile} from "./model";
+import {normalizeAngle} from "./geometry";
 type Pair={code:number;value:string};
 function fail(message:string):never{throw new Error("DXF import: "+message);}
 function number(value:string|undefined):number{
@@ -57,6 +58,10 @@ export function importSketchDXF(raw:string,name="Imported DXF",allocate:()=>stri
     if(p.value==="CIRCLE"){
       requireZero(fields,[30]);
       push({id:allocate(),kind:"circle",x:one(fields,10),y:one(fields,20),radius:one(fields,40)});
+    }else if(p.value==="ARC"){
+      requireZero(fields,[30]);
+      const start=normalizeAngle(one(fields,50)),sweep=normalizeAngle(one(fields,51)-start);
+      push({id:allocate(),kind:"arc",x:one(fields,10),y:one(fields,20),radius:one(fields,40),start,sweep});
     }else if(p.value==="LINE"){
       requireZero(fields,[30,31]);
       push({id:allocate(),kind:"path",closed:false,points:[{x:one(fields,10),y:one(fields,20)},{x:one(fields,11),y:one(fields,21)}]});

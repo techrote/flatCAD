@@ -38,3 +38,7 @@ New Add/Cut operations now preflight the exact candidate in the existing worker,
 ## Qualification campaign repair
 
 The first portable attempt (55ac46d9 / run 47436068970) built and packaged, validated extracted files and started the server, but PowerShell/npm stripped the Playwright --grep option and reported no tests. The corrected workflow invokes the Playwright CLI through Node directly; prior failure is retained. All PR qualification checkouts use the exact head SHA. Independent DXF readback via pinned CI-only ezdxf checks actual circle/panel/slot fixture exports, units, entity counts and analytic geometry. No pass is claimed until executed.
+
+## Analytic drafting increment
+
+Existing schema-v1/v2 projects retain their format and meaning. A v2-compatible additive `arc` profile stores centre, radius, start angle and positive CCW sweep; older application versions reject the new kind rather than approximate it. Sketch → Circular arc creates an exact open curve; Tangent arc creates a one-shot tangent continuation from a selected two-point line. Arc hit testing, endpoints, midpoint/radius handles, mirror/offset, SVG and DXF ARC import/export are analytic; arcs are not closed and cannot be extruded. Imported slot line/arc entities are independent open curves, not reconstructed slots. Align / trim / extend line acts on standalone two-point paths: one-shot horizontal, vertical, parallel, perpendicular and finite-reference intersection. No live constraint solver or mixed curved-region extraction is claimed. Existing source profile IDs remain intact.

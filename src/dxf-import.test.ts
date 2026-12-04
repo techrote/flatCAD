@@ -14,10 +14,10 @@ describe("strict DXF planar mm import",()=>{
     expect(doc.profiles).toEqual(source.profiles.map((p,i)=>({...p,id:"entity_"+(i+1)})));
     expect(doc.features).toEqual([]);
   });
-  it("refuses non-mm, arcs, nonplanar vectors, bulges, truncated input and duplicate coordinates",()=>{
+  it("refuses non-mm, unsupported curves, nonplanar vectors, bulges, truncated input and duplicate coordinates",()=>{
     const d=sketchDXF(source);
     for(const bad of [d.replace("$INSUNITS\n70\n4","$INSUNITS\n70\n1"),
-      d.replace("\nCIRCLE\n","\nARC\n"),d.replace("\nCIRCLE\n","\nCIRCLE\n210\n1\n"),
+      d.replace("\nCIRCLE\n","\nELLIPSE\n"),d.replace("\nCIRCLE\n","\nCIRCLE\n210\n1\n"),
       d.replace("\nLWPOLYLINE\n","\nLWPOLYLINE\n42\n0.5\n"),d.replace("0\nEOF\n",""),
       d.replace("\nCIRCLE\n","\nCIRCLE\n10\n2\n")])
       expect(()=>importSketchDXF(bad,"bad",alloc())).toThrow();

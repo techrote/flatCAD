@@ -1,6 +1,6 @@
 /** Profile interchange only: not final projected solid or manufacturing contours. */
 import {validateDocument,type CadDocument,type Profile,type Point2} from "./model";
-import {polygonPoints} from "./geometry";
+import {polygonPoints,arcPoint,arcPoints,normalizeAngle} from "./geometry";
 function linePoints(p:Profile):Point2[]{
   if(p.kind==="rectangle")return [{x:p.x,y:p.y},{x:p.x+p.width,y:p.y},{x:p.x+p.width,y:p.y+p.height},{x:p.x,y:p.y+p.height}];
   if(p.kind==="polygon")return polygonPoints(p);
@@ -22,6 +22,11 @@ export function sketchSVG(source:CadDocument):string{
     if(p.kind==="circle"){
       points.push({x:p.x-p.radius,y:p.y-p.radius},{x:p.x+p.radius,y:p.y+p.radius});
       return '<circle cx="'+p.x+'" cy="'+p.y+'" r="'+p.radius+'"/>';
+    }
+    if(p.kind==="arc"){
+      points.push(...arcPoints(p));
+      const a=arcPoint(p,p.start),b=arcPoint(p,p.start+p.sweep);
+      return '<path d="M '+xy(a)+' A '+p.radius+' '+p.radius+' 0 '+(p.sweep>180?1:0)+' 1 '+xy(b)+'"/>';
     }
     if(p.kind==="slot"){
       const {a,b,c,d}=slotGeometry(p),r=p.radius;
@@ -48,6 +53,7 @@ export function sketchDXF(source:CadDocument):string{
   const arc=(x:number,y:number,r:number,start:number,end:number)=>rows.push(0,"ARC",100,"AcDbEntity",8,"0",100,"AcDbCircle",10,x,20,y,30,0,40,r,100,"AcDbArc",50,norm(start),51,norm(end));
   for(const p of doc.profiles){
     if(p.kind==="circle")rows.push(0,"CIRCLE",100,"AcDbEntity",8,"0",100,"AcDbCircle",10,p.x,20,p.y,30,0,40,p.radius);
+    else if(p.kind==="arc")arc(p.x,p.y,p.radius,p.start,normalizeAngle(p.start+p.sweep));
     else if(p.kind==="slot"){
       const {a,b,c,d,angle}=slotGeometry(p);
       line(a,b);line(c,d);arc(p.x2,p.y2,p.radius,angle-90,angle+90);arc(p.x1,p.y1,p.radius,angle+90,angle+270);

@@ -5,7 +5,8 @@ import {
   DEMO, appendFeature, appendProfile, deleteFeature, deleteProfile, newId, updateProfile, validateDocument,
   type CadDocument, type Feature, type Profile, type Point2
 } from "./model";
-import { isClosed, translate } from "./geometry";
+import { isClosed, translate, normalizeAngle } from "./geometry";
+import {tangentArc,editLine} from "./drafting";
 import {precisionCopies,plateRegion,checkReference,type Pattern} from "./precision";
 import {engineeringSpecimens} from "./specimens";
 import {importSketchDXF} from "./dxf-import";
@@ -643,6 +644,7 @@ function renderProperties():void{
   switch(p.kind){
     case "rectangle":add("x",p.x,"Left X");add("y",p.y,"Bottom Y");add("width",p.width);add("height",p.height);break;
     case "circle":add("x",p.x,"Centre X");add("y",p.y,"Centre Y");add("radius",p.radius);break;
+    case "arc":add("x",p.x,"Centre X");add("y",p.y,"Centre Y");add("radius",p.radius);add("start",p.start,"Start °");add("sweep",p.sweep,"CCW sweep °");break;
     case "polygon":add("x",p.x,"Centre X");add("y",p.y,"Centre Y");add("radius",p.radius);
       add("sides",p.sides);add("rotation",p.rotation,"Rotation °");break;
     case "slot":add("x1",p.x1,"Start X");add("y1",p.y1,"Start Y");add("x2",p.x2,"End X");
@@ -683,7 +685,7 @@ function renderProfileList():void{
     const row=document.createElement("button");
     row.className="profile-item"+(selectedIds.includes(p.id)?" selected":"");
     row.setAttribute("aria-pressed",String(selectedIds.includes(p.id)));
-    row.textContent=(p.kind==="path"&&!p.closed?"╱ ":"▭ ")+p.kind+" · "+p.id.slice(0,15);
+    row.textContent=(!isClosed(p)?"╱ ":"▭ ")+p.kind+" · "+p.id.slice(0,15);
     row.onclick=event=>selectProfile(p.id,event.ctrlKey||event.metaKey);target.append(row);
   }
   if(!doc.profiles.length)target.textContent="Empty sketch — draw a profile.";
@@ -1237,11 +1239,11 @@ const precisionDialog=document.createElement("dialog");
 precisionDialog.id="precision-dialog";precisionDialog.className="settings-dialog";
 precisionDialog.setAttribute("aria-label","Precision fabrication");
 document.body.append(precisionDialog);
-function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specimen"):void{
+function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specimen"|"arc"|"tangent"|"line-edit"):void{
   closeExtrude();
   const snapshot=doc,ids=[...selectedIds];
-  const title={grid:"Rectangular pattern",radial:"Circular placement pattern",mirror:"Mirror copy",offset:"Offset copy",region:"First plate with holes",specimen:"Engineering specimens"}[mode];
-  const explanation={grid:"Create independent copies; pitch is in XY millimetres.",radial:"Rotate centre positions around the datum; profile orientations stay unchanged.",mirror:"Reflect a copy across x = datum or y = datum.",offset:"Square-corner rectangle, circle or slot offset; original retained.",region:"Select separated or nested circles and rectangles. Even/odd filling; crossing/touching contours refused. New first solid only; kernel checked before commit.",specimen:"Load an editable example as one undoable change. Current project is replaced only after kernel reference checks."}[mode];
+  const title={grid:"Rectangular pattern",radial:"Circular placement pattern",mirror:"Mirror copy",offset:"Offset copy",region:"First plate with holes",specimen:"Engineering specimens",arc:"Circular arc",tangent:"Tangent arc from line","line-edit":"Align / trim / extend line"}[mode];
+  const explanation={grid:"Create independent copies; pitch is in XY millimetres.",radial:"Rotate centre positions around the datum; profile orientations stay unchanged.",mirror:"Reflect a copy across x = datum or y = datum.",offset:"Square-corner rectangle, circle or slot offset; original retained.",region:"Select separated or nested circles and rectangles. Even/odd filling; crossing/touching contours refused. New first solid only; kernel checked before commit.",specimen:"Load an editable example as one undoable change. Current project is replaced only after kernel reference checks.",arc:"Exact open circular arc, CCW from start angle. It is not an extrudable region.",tangent:"Select one two-point line. Positive turn bends left, negative turn right; creates an independent arc.","line-edit":"For parallel, perpendicular or trim/extend, Ctrl-select the reference first and target second. Moves one endpoint; no persistent constraint."}[mode];
   precisionDialog.replaceChildren();
   const head=document.createElement("div");head.className="dialog-head";
   const heading=document.createElement("strong");heading.textContent=title;head.append(heading);
@@ -1253,7 +1255,7 @@ function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specime
     const el=document.createElement("input");el.type="number";el.required=true;el.step=step;el.value=String(value);el.setAttribute("aria-label",name);
     fields.set(name,el);label.append(el);form.append(label);
   };
-  const choices=document.createElement("select");choices.setAttribute("aria-label",mode==="specimen"?"Specimen":"Mirror axis");
+  const choices=document.createElement("select");choices.setAttribute("aria-label",mode==="specimen"?"Specimen":mode==="tangent"?"Line endpoint":mode==="line-edit"?"Line operation":"Mirror axis");
   const specimens=mode==="specimen"?engineeringSpecimens():[];
   const info=document.createElement("p");info.className="navigation-hint";
   if(mode==="grid"){field("Columns",3,"1");field("Rows",2,"1");field("X pitch (mm)",20);field("Y pitch (mm)",20);}
@@ -1262,6 +1264,15 @@ function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specime
     choices.add(new Option("x = datum (vertical axis)","x"));choices.add(new Option("y = datum (horizontal axis)","y"));form.append(choices);field("Datum (mm)",0);
   }
   if(mode==="offset")field("Signed offset (mm)",1);
+  const endpoint=document.createElement("select");endpoint.setAttribute("aria-label","Moving endpoint");
+  endpoint.add(new Option("End","end"));endpoint.add(new Option("Start","start"));
+  if(mode==="arc"){field("Centre X (mm)",0);field("Centre Y (mm)",0);field("Radius (mm)",10);field("Start angle (°)",0);field("CCW sweep (°)",90);}
+  if(mode==="tangent"){choices.add(new Option("Line end","end"));choices.add(new Option("Line start","start"));form.append(choices);field("Radius (mm)",10);field("Signed turn (°)",90);}
+  if(mode==="line-edit"){
+    for(const [value,label] of [["horizontal","Horizontal"],["vertical","Vertical"],["parallel","Parallel"],["perpendicular","Perpendicular"],["trim-extend","Trim / extend to reference"]])
+      choices.add(new Option(label,value));
+    form.append(choices,endpoint);
+  }
   if(mode==="region"){field("Start Z (mm)",0);field("Depth (mm)",5);}
   if(mode==="specimen"){
     for(const s of specimens)choices.add(new Option(s.name,s.id));
@@ -1287,6 +1298,14 @@ function precisionPanel(mode:"grid"|"radial"|"mirror"|"offset"|"region"|"specime
         checkReference(result.statistics,candidate.volume,candidate.bounds);
         selectedIds=[];selectedId=null;lastSurfaceZ=null;
         change(candidate.document,result);setTool("select");
+      }else if(mode==="arc"||mode==="tangent"){
+        if(mode==="tangent"&&ids.length!==1)throw new Error("Select one standalone line");
+        const arc:Profile=mode==="arc"?{id:newId("arc"),kind:"arc",x:number("Centre X (mm)"),y:number("Centre Y (mm)"),radius:number("Radius (mm)"),start:normalizeAngle(number("Start angle (°)")),sweep:number("CCW sweep (°)")}:
+          tangentArc(snapshot.profiles.find(p=>p.id===ids[0]),choices.value==="start"?"start":"end",number("Radius (mm)"),number("Signed turn (°)"));
+        const next=appendProfile(snapshot,arc);
+        selectedIds=[arc.id];selectedId=arc.id;change(next);setTool("select");
+      }else if(mode==="line-edit"){
+        change(editLine(snapshot,ids,choices.value as Parameters<typeof editLine>[2],endpoint.value==="start"?"start":"end"));setTool("select");
       }else{
         const op:Pattern=mode==="grid"?{kind:"grid",columns:number("Columns"),rows:number("Rows"),dx:number("X pitch (mm)"),dy:number("Y pitch (mm)")}:
           mode==="radial"?{kind:"radial",count:number("Positions"),cx:number("Datum X (mm)"),cy:number("Datum Y (mm)")}:
@@ -1315,7 +1334,7 @@ const MENU:Record<string,[string,string][]> = {
  file:[["New project","file.new"],["Open project…","file.open"],["Save native project","file.save"],["Export STEP","file.step"],["Engineering specimens…","precision.specimen"],["Export sketch SVG","file.svg"],["Export sketch DXF","file.dxf"],["Import DXF sketch…","file.dxf.import"],["Export dimension summary","file.summary"]],
  sketch:[["Select","tool.select"],["Line / polyline","tool.line"],["Rectangle","tool.rectangle"],
    ["Centre rectangle","tool.centerRectangle"],["Circle","tool.circle"],["Regular polygon","tool.polygon"],
-   ["Slot","tool.slot"],["Finish open line","line.finish"],["Close line outline","line.close"],
+   ["Slot","tool.slot"],["Circular arc…","precision.arc"],["Tangent arc…","precision.tangent"],["Align / trim / extend line…","precision.line-edit"],["Finish open line","line.finish"],["Close line outline","line.close"],
    ["Duplicate selected","edit.duplicate"],["Delete selected","edit.delete"],["Exact properties","view.properties"],["Rectangular pattern…","precision.grid"],["Circular placement pattern…","precision.radial"],["Mirror copy…","precision.mirror"],["Offset copy…","precision.offset"]],
  model:[["Extrude / Cut (Auto)","feature.extrude"],["Add extrusion","model.add"],
    ["Subtract extrusion","model.cut"],["Feature history","view.history"],
@@ -1397,6 +1416,9 @@ function command(action:string):void{
     case "precision.radial":precisionPanel("radial");break;
     case "precision.mirror":precisionPanel("mirror");break;
     case "precision.offset":precisionPanel("offset");break;
+    case "precision.arc":precisionPanel("arc");break;
+    case "precision.tangent":precisionPanel("tangent");break;
+    case "precision.line-edit":precisionPanel("line-edit");break;
     case "precision.region":precisionPanel("region");break;
     case "precision.specimen":precisionPanel("specimen");break;
     case "dialog.shortcuts":showShortcuts();break;

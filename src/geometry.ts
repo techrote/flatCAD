@@ -1,5 +1,5 @@
 /** Pure 2D geometry. Coordinates are in millimetres, never screen pixels. */
-import type { Point2, Profile, PolygonProfile, SlotProfile } from "./model";
+import type { Point2, Profile, PolygonProfile, SlotProfile, ArcProfile } from "./model";
 
 const EPS=1e-9;
 export function distance(a:Point2,b:Point2):number { return Math.hypot(a.x-b.x,a.y-b.y); }
@@ -24,6 +24,22 @@ export function slotPoints(p:SlotProfile,steps=16):Point2[] {
   }
   return points;
 }
+export function normalizeAngle(deg:number):number{return ((deg%360)+360)%360;}
+export function arcPoint(p:ArcProfile,angle:number):Point2{
+  const a=angle*Math.PI/180;return {x:p.x+p.radius*Math.cos(a),y:p.y+p.radius*Math.sin(a)};
+}
+export function arcContainsAngle(p:ArcProfile,angle:number,tolerance=1e-8):boolean{
+  const d=normalizeAngle(angle-p.start);return d<=p.sweep+tolerance||360-d<=tolerance;
+}
+export function arcPoints(p:ArcProfile):Point2[]{
+  // Display derivative only. Explicit extrema keep selection bounds accurate.
+  const n=Math.max(2,Math.ceil(p.sweep/7.5));
+  const offsets=Array.from({length:n+1},(_,i)=>p.sweep*i/n);
+  for(const a of [0,90,180,270]){
+    const d=normalizeAngle(a-p.start);if(d>0&&d<p.sweep)offsets.push(d);
+  }
+  return offsets.sort((a,b)=>a-b).map(a=>arcPoint(p,p.start+a));
+}
 export function outline(p:Profile):Point2[] {
   switch(p.kind){
     case "rectangle": return [
@@ -34,9 +50,10 @@ export function outline(p:Profile):Point2[] {
     case "polygon": return polygonPoints(p);
     case "slot": return slotPoints(p);
     case "path": return p.points;
+    case "arc":return arcPoints(p);
   }
 }
-export function isClosed(p:Profile):boolean { return p.kind!=="path"||p.closed; }
+export function isClosed(p:Profile):boolean { return p.kind!=="arc"&&(p.kind!=="path"||p.closed); }
 export function signedArea(pts:Point2[]):number {
   return pts.reduce((sum,p,i)=>{const q=pts[(i+1)%pts.length];return sum+p.x*q.y-q.x*p.y;},0)/2;
 }
@@ -80,7 +97,7 @@ export function contains(p:Profile,world:Point2):boolean {
   if(p.kind==="circle")return distance(world,{x:p.x,y:p.y})<=p.radius;
   if(p.kind==="rectangle")return world.x>=p.x&&world.x<=p.x+p.width&&world.y>=p.y&&world.y<=p.y+p.height;
   const vertices=outline(p);
-  if(p.kind==="path"&&!p.closed)return false;
+  if(!isClosed(p))return false;
   let inside=false;
   for(let i=0,j=vertices.length-1;i<vertices.length;j=i++){
     const a=vertices[i],b=vertices[j];
@@ -90,6 +107,11 @@ export function contains(p:Profile,world:Point2):boolean {
   return inside;
 }
 export function hit(p:Profile,world:Point2,tolerance:number):boolean {
+  if(p.kind==="arc"){
+    const dx=world.x-p.x,dy=world.y-p.y;
+    return (Math.abs(Math.hypot(dx,dy)-p.radius)<=tolerance&&arcContainsAngle(p,Math.atan2(dy,dx)*180/Math.PI))||
+      distance(world,arcPoint(p,p.start))<=tolerance||distance(world,arcPoint(p,p.start+p.sweep))<=tolerance;
+  }
   if(isClosed(p)&&contains(p,world))return true;
   const pts=outline(p);
   const count= p.kind==="path"&&!p.closed?pts.length-1:pts.length;
@@ -97,14 +119,14 @@ export function hit(p:Profile,world:Point2,tolerance:number):boolean {
 }
 export function centre(p:Profile):Point2 {
   if(p.kind==="rectangle")return {x:p.x+p.width/2,y:p.y+p.height/2};
-  if(p.kind==="circle"||p.kind==="polygon")return {x:p.x,y:p.y};
+  if(p.kind==="circle"||p.kind==="polygon"||p.kind==="arc")return {x:p.x,y:p.y};
   if(p.kind==="slot")return {x:(p.x1+p.x2)/2,y:(p.y1+p.y2)/2};
   return {x:p.points.reduce((s,v)=>s+v.x,0)/p.points.length,
           y:p.points.reduce((s,v)=>s+v.y,0)/p.points.length};
 }
 export function translate(p:Profile,dx:number,dy:number):Profile {
   switch(p.kind){
-    case "rectangle":case "circle":case "polygon":return {...p,x:p.x+dx,y:p.y+dy};
+    case "rectangle":case "circle":case "polygon":case "arc":return {...p,x:p.x+dx,y:p.y+dy};
     case "slot":return {...p,x1:p.x1+dx,y1:p.y1+dy,x2:p.x2+dx,y2:p.y2+dy};
     case "path":return {...p,points:p.points.map(v=>({x:v.x+dx,y:v.y+dy}))};
   }
@@ -122,9 +144,16 @@ export function handles(p:Profile):Handle[] {
         {name:"radius",point:{x:(p.x1+p.x2)/2-dy*scale,y:(p.y1+p.y2)/2+dx*scale}}];
     }
     case "path":return p.points.map((v,i)=>({name:"vertex "+(i+1),point:v}));
+    case "arc":return [{name:"start angle",point:arcPoint(p,p.start)},{name:"end angle",point:arcPoint(p,p.start+p.sweep)},{name:"radius",point:arcPoint(p,p.start+p.sweep/2)}];
   }
 }
 export function moveHandle(p:Profile,index:number,to:Point2,shift=false):Profile {
+  if(p.kind==="arc"){
+    const angle=normalizeAngle(Math.atan2(to.y-p.y,to.x-p.x)*180/Math.PI);
+    if(index===0)return {...p,start:angle,sweep:normalizeAngle(p.start+p.sweep-angle)};
+    if(index===1)return {...p,sweep:normalizeAngle(angle-p.start)};
+    return {...p,radius:distance({x:p.x,y:p.y},to)};
+  }
   if(p.kind==="circle")return {...p,radius:distance({x:p.x,y:p.y},to)};
   if(p.kind==="polygon"){
     const dx=to.x-p.x,dy=to.y-p.y;
@@ -150,6 +179,8 @@ export function moveHandle(p:Profile,index:number,to:Point2,shift=false):Profile
     width:Math.abs(dx),height:Math.abs(dy)};
 }
 export function snapPoints(p:Profile):Point2[]{
+  if(p.kind==="arc")return [{x:p.x,y:p.y},arcPoint(p,p.start),arcPoint(p,p.start+p.sweep/2),arcPoint(p,p.start+p.sweep),
+    ...[0,90,180,270].filter(a=>arcContainsAngle(p,a)).map(a=>arcPoint(p,a))];
   if(p.kind==="circle")return [{x:p.x,y:p.y},{x:p.x+p.radius,y:p.y},{x:p.x-p.radius,y:p.y},
     {x:p.x,y:p.y+p.radius},{x:p.x,y:p.y-p.radius}];
   if(p.kind==="slot")return [{x:p.x1,y:p.y1},{x:p.x2,y:p.y2},centre(p)];

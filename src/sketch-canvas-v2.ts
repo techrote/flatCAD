@@ -486,8 +486,14 @@ export class SketchCanvas {
     const ctx=this.ctx,pts=outline(p);
     if(!pts.length)return;
     const first=this.toScreen(pts[0]);
-    ctx.beginPath();ctx.moveTo(first.x,first.y);
-    for(const pt of pts.slice(1)){const v=this.toScreen(pt);ctx.lineTo(v.x,v.y);}
+    ctx.beginPath();
+    if(p.kind==="arc"){
+      const center=this.toScreen({x:p.x,y:p.y});
+      ctx.arc(center.x,center.y,p.radius*this.zoom,-p.start*Math.PI/180,-(p.start+p.sweep)*Math.PI/180,true);
+    }else{
+      ctx.moveTo(first.x,first.y);
+      for(const pt of pts.slice(1)){const v=this.toScreen(pt);ctx.lineTo(v.x,v.y);}
+    }
     if(isClosed(p))ctx.closePath();
     ctx.fillStyle=selected?"#f0af5e20":hovered?"#76baf52b":"#64aaf519";
     ctx.strokeStyle=draft?"#e1ad67":selected?"#eeb76c":hovered?"#b7dcff":"#6caaf1";
@@ -507,6 +513,7 @@ export class SketchCanvas {
       const label=p.kind==="rectangle"?fmt(p.width)+" × "+fmt(p.height)
         :p.kind==="circle"?"Ø "+fmt(2*p.radius)
         :p.kind==="polygon"?p.sides+" sides · R"+fmt(p.radius)
+        :p.kind==="arc"?"Arc · R"+fmt(p.radius)+" · "+fmt(p.sweep)+"°"
         :"Slot · R"+fmt(p.radius);
       ctx.font=this.sketchFont();ctx.textAlign="center";
       ctx.fillStyle=selected?"#ffd6a2":"#bddaf5";ctx.fillText(label,c.x,c.y+4);
