@@ -34,3 +34,7 @@ A Windows x64 qualification workflow checks out the PR head, builds the local st
 ## Transactional extrusion and worker recovery
 
 New Add/Cut operations now preflight the exact candidate in the existing worker, reject invalid/non-positive-volume results, and commit only if source, selection and numeric inputs remain current. Preflight results may be reused only for identical canonical documents. Legacy retrospective editing still uses last-valid-display recovery. Worker requests are generation-fenced, bounded to 12 pending calls, time out at 180 s, and reject on worker failure; retry or Model → Restart CAD kernel starts a fresh worker. Timings expose validation, initialization, replay (including any history meshes), final meshing, worker total and round trip separately. They are diagnostics, not a performance acceptance claim. Synthetic worker fault tests and real restart/measure browser witness added.
+
+## Qualification campaign repair
+
+The first portable attempt (55ac46d9 / run 47436068970) built and packaged, validated extracted files and started the server, but PowerShell/npm stripped the Playwright --grep option and reported no tests. The corrected workflow invokes the Playwright CLI through Node directly; prior failure is retained. All PR qualification checkouts use the exact head SHA. Independent DXF readback via pinned CI-only ezdxf checks actual circle/panel/slot fixture exports, units, entity counts and analytic geometry. No pass is claimed until executed.

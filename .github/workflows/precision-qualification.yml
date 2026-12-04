@@ -5,7 +5,11 @@ on:
       - 'src/**'
       - 'e2e/precision.spec.ts'
       - 'scripts/verify_precision_step.py'
+      - 'scripts/verify_precision_dxf.py'
       - '.github/workflows/precision-qualification.yml'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,7 +29,7 @@ jobs:
       - name: Install dependencies and independent native OCCT reader
         run: |
           npm install --no-audit --no-fund
-          python -m pip install cadquery-ocp==7.8.1.1.post1
+          python -m pip install cadquery-ocp==7.8.1.1.post1 ezdxf==1.4.3
           npx playwright install --with-deps chromium
       - name: Compile application
         run: npm run build
@@ -36,6 +40,11 @@ jobs:
         env:
           FLATCAD_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
         run: python scripts/verify_precision_step.py test-results
+      - name: Verify sketch DXF using independent reader
+        if: always()
+        env:
+          FLATCAD_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/verify_precision_dxf.py test-results
       - name: Retain positive and negative evidence
         if: always()
         uses: actions/upload-artifact@v4

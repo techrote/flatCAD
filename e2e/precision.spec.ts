@@ -28,6 +28,10 @@ test("precision fabrication specimens: actual kernel volumes, reopen and STEP fr
     const download=await pending;
     expect((await readFile((await download.path())!,"utf8")).slice(0,300)).toContain("ISO-10303-21");
     await download.saveAs(test.info().outputPath("step-"+s.id+".step"));
+    if(s.id==="panel"||s.id==="fixture"){
+      const dxfPending=page.waitForEvent("download");await menu(page,"file","file.dxf");
+      await (await dxfPending).saveAs(test.info().outputPath("sketch-"+s.id+".dxf"));
+    }
   }
   const saved=await project(page);
   await page.reload();
@@ -103,6 +107,7 @@ test("precision fabrication DXF import/export, invalid refusal and keyboard auth
   await expect(page.locator("#extrude-flyout")).toBeVisible();
   await page.locator("#extrude-z").fill("0");await page.locator("#extrude-depth").fill("8");
   await page.locator("#apply-extrude").click();
+  await expect(page.locator("#extrude-flyout")).toBeHidden();
   await expect(page.locator("#preview")).toHaveAttribute("data-build-state","ready");
   expect(Math.abs(Number(await page.locator("#status").getAttribute("data-volume-mm3"))-800*Math.PI)).toBeLessThan(.001);
   const pending=page.waitForEvent("download");await menu(page,"file","file.dxf");
